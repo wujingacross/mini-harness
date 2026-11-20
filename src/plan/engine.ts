@@ -1,6 +1,11 @@
 import { Context, Service } from 'cordis'
 import type { Session } from '../session/index.js'
+import { UserQuestionError, type UserQuestionService } from '../interaction/index.js'
 import type { PlanModeConfig, PlanApprovalDecision, PlanApprovalHandler, PlanState } from './types.js'
+
+const PLAN_REVIEW_ID = 'plan-review'
+const PLAN_APPROVE_LABEL = 'Approve'
+const PLAN_KEEP_PLANNING_LABEL = 'Keep planning'
 
 export const DEFAULT_PLAN_SECTION = `[PLAN MODE ACTIVE]
 You are currently in PLAN MODE. Follow these rules strictly:
@@ -142,10 +147,63 @@ export class PlanModeController extends Service {
 
   /**
    * 审核 exit_plan_mode 提交的方案
+   * 优先使用显式注册的 approvalHandler；
+   * 在非 autoApprove 模式下自动复用 ctx.userQuestions (intent: 'plan-review') 交互通道。
    */
-  async reviewPlan(plan: string, session: Session): Promise<PlanApprovalDecision> {
+  async reviewPlan(
+    plan: string,
+    session: Session,
+    callId?: string,
+    signal?: AbortSignal,
+  ): Promise<PlanApprovalDecision> {
     if (this.approvalHandler) {
       return await this.approvalHandler(plan, session)
+    }
+    const userQuestions = this.ctx.get('userQuestions') as UserQuestionService | undefined
+    if (this.config.autoApprove === false && userQuestions) {
+      try {
+        const answer = await userQuestions.ask({
+          session,
+          callId,
+          signal,
+          questions: [
+            {
+              id: PLAN_REVIEW_ID,
+              header: 'Plan review',
+              question: 'Approve this plan and leave plan mode?',
+              detail: plan,
+              options: [
+                {
+                  label: PLAN_APPROVE_LABEL,
+                  description: 'Leave plan mode; the plan is carried out from the next step.',
+                },
+                {
+                  label: PLAN_KEEP_PLANNING_LABEL,
+                  description: 'Stay in plan mode; feedback goes back to the model.',
+                },
+              ],
+              intent: {
+                kind: 'plan-review',
+                approve: PLAN_APPROVE_LABEL,
+                callId,
+              },
+            },
+          ],
+        })
+        const item = answer.answers.find((entry) => entry.id === PLAN_REVIEW_ID)
+        if (item?.selected.length === 1 && item.selected[0] === PLAN_APPROVE_LABEL && !item.custom) {
+          return { approved: true }
+        }
+        return {
+          approved: false,
+          feedback: item?.custom?.trim() || undefined,
+        }
+      } catch (cause: unknown) {
+        if (cause instanceof UserQuestionError && cause.code === 'ASK_CANCELLED') {
+          return { approved: false, cancelled: true }
+        }
+        throw cause
+      }
     }
     if (this.config.autoApprove !== false) {
       return { approved: true }

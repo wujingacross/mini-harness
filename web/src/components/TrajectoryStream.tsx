@@ -350,12 +350,26 @@ export const TrajectoryStream: React.FC = () => {
               paramText = tool.args?.command || tool.args?.CommandLine || ''
             } else if (tool.name === 'exit_plan_mode') {
               icon = 'fa-clipboard-check'
-              label = 'Plan'
-              paramText = '提交方案并申请退出规划模式'
+              label = 'Plan review'
+              const planText = typeof tool.args?.plan === 'string' ? tool.args.plan : ''
+              const headingMatch = planText.match(/^#{1,6}\s+(.+?)\s*$/m)
+              paramText = headingMatch ? headingMatch[1] : '提交方案并申请退出规划模式'
             } else if (tool.name === 'todo_write') {
               icon = 'fa-list-check'
-              label = 'Todo'
-              paramText = `更新待办任务清单 (${Array.isArray(tool.args?.todos) ? tool.args.todos.length : 0} 项)`
+              label = '更新任务清单'
+              const list = Array.isArray(tool.args?.todos) ? tool.args.todos : []
+              const done = list.filter((t: any) => t?.status === 'completed').length
+              const active = list.find((t: any) => t?.status === 'in_progress')
+              paramText = active?.content
+                ? `${done}/${list.length} 已完成 · ${active.content}`
+                : `${done}/${list.length} 已完成`
+            } else if (tool.name === 'ask_user_question') {
+              icon = 'fa-circle-question'
+              label = '提问'
+              const qs = Array.isArray(tool.args?.questions) ? tool.args.questions : []
+              paramText = qs.length === 1 && qs[0]?.question
+                ? qs[0].question
+                : `向用户提出 ${qs.length} 个问题`
             }
 
             return (

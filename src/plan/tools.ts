@@ -35,10 +35,12 @@ export function createExitPlanModeTool(ctx: Context): ToolDefinition<{ plan: str
         throw new Error(`${EXIT_PLAN_MODE} requires a non-empty markdown plan starting with a # heading`)
       }
 
-      const decision = await planMode.reviewPlan(plan, session)
+      const decision = await planMode.reviewPlan(plan, session, exec?.callId, exec?.signal)
       if (decision.approved) {
         planMode.set(session, false, 'plan_approved')
         return 'Plan approved — plan mode exited. You can now carry out the plan; initialize your execution todo list with todo_write starting with your next step.'
+      } else if (decision.cancelled) {
+        return 'The user dismissed the plan review to speak instead; stay in plan mode, stop here, and wait for their message.'
       } else {
         const feedback = decision.feedback?.trim()
         if (feedback) {

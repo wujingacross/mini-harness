@@ -7,6 +7,12 @@ import { ReactLoopAgent } from '../agent-loop/index.js'
 import type { SessionPersistenceService } from '../session-persistence/types.js'
 import { deriveTodos } from '../todo/index.js'
 import type { PlanModeController } from '../plan/index.js'
+import type { ApprovalOutcome, ApprovalPolicy, ApprovalService, PendingApproval } from '../approval/index.js'
+import {
+  UserQuestionError,
+  type AskUserQuestionAnswer,
+  type PendingUserQuestion,
+} from '../interaction/index.js'
 
 export interface WebServerConfig {
   port?: number
@@ -51,6 +57,18 @@ export class WebServer extends Service {
   private defaultModel: string
   private defaultSystemPrompt?: string
   private activeAgents = new Map<string, Agent>()
+  private pendingApprovals = new Map<
+    string,
+    { info: PendingApproval; resolve: (outcome: ApprovalOutcome) => void }
+  >()
+  private pendingQuestions = new Map<
+    string,
+    {
+      info: PendingUserQuestion
+      resolve: (answer: AskUserQuestionAnswer) => void
+      reject: (err: unknown) => void
+    }
+  >()
 
   constructor(ctx: Context, config: WebServerConfig = {}) {
     super(ctx, 'webServer')
@@ -60,6 +78,68 @@ export class WebServer extends Service {
     this.explicitDistDir = config.webDistDir
     this.defaultModel = config.model || 'deepseek-chat'
     this.defaultSystemPrompt = config.systemPrompt
+
+    // 挂载 Web 渠道的权限审批回答器（approval/request waterfall）
+    this.ctx.on('approval/request', async (req) => {
+      return await new Promise<ApprovalOutcome>((resolve) => {
+        const info: PendingApproval = {
+          requestId: req.requestId,
+          sessionId: req.session.id,
+          toolName: req.toolName,
+          callId: req.callId,
+          reason: req.reason,
+          argumentsSummary: req.argumentsSummary,
+          createdAt: Date.now(),
+        }
+        const cleanup = () => {
+          this.pendingApprovals.delete(req.requestId)
+          req.signal?.removeEventListener('abort', onAbort)
+        }
+        const settle = (outcome: ApprovalOutcome) => {
+          cleanup()
+          resolve(outcome)
+        }
+        const onAbort = () => settle('cancelled')
+
+        this.pendingApprovals.set(req.requestId, { info, resolve: settle })
+        req.signal?.addEventListener('abort', onAbort, { once: true })
+      })
+    })
+
+    // 挂载 Web 渠道的人机问答/计划审查回答器（user-questions/request waterfall）
+    this.ctx.on('user-questions/request', async (req) => {
+      return await new Promise<AskUserQuestionAnswer>((resolve, reject) => {
+        const info: PendingUserQuestion = {
+          requestId: req.requestId,
+          sessionId: req.session.id,
+          callId: req.callId,
+          questions: req.questions,
+          createdAt: Date.now(),
+        }
+        const cleanup = () => {
+          this.pendingQuestions.delete(req.requestId)
+          req.signal?.removeEventListener('abort', onAbort)
+        }
+        const settleResolve = (answer: AskUserQuestionAnswer) => {
+          cleanup()
+          resolve(answer)
+        }
+        const settleReject = (err: unknown) => {
+          cleanup()
+          reject(err)
+        }
+        const onAbort = () => {
+          settleReject(new UserQuestionError('Question request aborted', 'ASK_ABORTED'))
+        }
+
+        this.pendingQuestions.set(req.requestId, {
+          info,
+          resolve: settleResolve,
+          reject: settleReject,
+        })
+        req.signal?.addEventListener('abort', onAbort, { once: true })
+      })
+    })
   }
 
   private getActiveDistDir(): string {
@@ -341,9 +421,27 @@ export class WebServer extends Service {
       const planMode = this.ctx.get('planMode') as PlanModeController | undefined
       const plan = planMode ? planMode.getState(session) : { active: false, pending: false }
       const todos = deriveTodos(session)
+      const approvalService = this.ctx.get('approval') as ApprovalService | undefined
+      const approvalPolicy: ApprovalPolicy = approvalService
+        ? approvalService.effectivePolicy(session)
+        : 'ask'
+      const pendingApproval =
+        Array.from(this.pendingApprovals.values()).find((p) => p.info.sessionId === session.id)?.info ?? null
+      const pendingQuestion =
+        Array.from(this.pendingQuestions.values()).find((p) => p.info.sessionId === session.id)?.info ?? null
 
       res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ sessionId: session.id, events: session.events, plan, todos }))
+      res.end(
+        JSON.stringify({
+          sessionId: session.id,
+          events: session.events,
+          plan,
+          todos,
+          approvalPolicy,
+          pendingApproval,
+          pendingQuestion,
+        }),
+      )
       return
     }
 
@@ -503,6 +601,96 @@ export class WebServer extends Service {
       planMode.set(session, false, 'plan_approved')
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ status: 'approved', plan: planMode.getState(session) }))
+      return
+    }
+
+    // POST /api/sessions/:id/approval - Submit Approval Decision
+    const approvalMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/approval$/)
+    if (approvalMatch && method === 'POST') {
+      const sessionId = approvalMatch[1]!
+      const body = await this.parseJsonBody(req)
+      const requestId = String(body.requestId || '')
+      const outcome = body.outcome as ApprovalOutcome
+
+      if (!['allowed-once', 'rejected', 'cancelled'].includes(outcome)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: `Invalid approval outcome: ${String(outcome)}` }))
+        return
+      }
+
+      const pending = requestId
+        ? this.pendingApprovals.get(requestId)
+        : Array.from(this.pendingApprovals.values()).find((p) => p.info.sessionId === sessionId)
+
+      if (!pending || pending.info.sessionId !== sessionId) {
+        res.writeHead(404, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: `No pending approval request found for session "${sessionId}"` }))
+        return
+      }
+
+      pending.resolve(outcome)
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ status: 'decided', requestId: pending.info.requestId, outcome }))
+      return
+    }
+
+    // POST /api/sessions/:id/approval/policy - Update Session Approval Policy ('ask' | 'never')
+    const approvalPolicyMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/approval\/policy$/)
+    if (approvalPolicyMatch && method === 'POST') {
+      const sessionId = approvalPolicyMatch[1]!
+      const session = this.ctx.sessions.get(sessionId)
+      if (!session) {
+        res.writeHead(404, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: `Session "${sessionId}" not found` }))
+        return
+      }
+      const body = await this.parseJsonBody(req)
+      const policy = body.policy as ApprovalPolicy
+      if (policy !== 'ask' && policy !== 'never') {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'policy must be "ask" or "never"' }))
+        return
+      }
+      const approvalService = this.ctx.get('approval') as ApprovalService | undefined
+      if (!approvalService) {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'ApprovalService is not loaded' }))
+        return
+      }
+      approvalService.setPolicy(session, policy)
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ status: 'updated', policy: approvalService.effectivePolicy(session) }))
+      return
+    }
+
+    // POST /api/sessions/:id/questions/answer - Submit User Question / Plan Review Answer
+    const questionAnswerMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/questions\/answer$/)
+    if (questionAnswerMatch && method === 'POST') {
+      const sessionId = questionAnswerMatch[1]!
+      const body = await this.parseJsonBody(req)
+      const requestId = String(body.requestId || '')
+
+      const pending = requestId
+        ? this.pendingQuestions.get(requestId)
+        : Array.from(this.pendingQuestions.values()).find((p) => p.info.sessionId === sessionId)
+
+      if (!pending || pending.info.sessionId !== sessionId) {
+        res.writeHead(404, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: `No pending question request found for session "${sessionId}"` }))
+        return
+      }
+
+      if (body.cancelled) {
+        pending.reject(new UserQuestionError('User cancelled question card', 'ASK_CANCELLED'))
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ status: 'cancelled', requestId: pending.info.requestId }))
+        return
+      }
+
+      const answers = Array.isArray(body.answers) ? body.answers : []
+      pending.resolve({ answers })
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ status: 'answered', requestId: pending.info.requestId }))
       return
     }
 

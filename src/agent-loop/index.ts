@@ -390,6 +390,7 @@ export class ReactLoopAgent implements Agent {
           name: call.name,
           arguments: call.arguments,
           session: this.session,
+          signal,
         })
 
         this.session.append('tool/result', {

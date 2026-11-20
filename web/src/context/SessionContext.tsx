@@ -36,6 +36,46 @@ export interface PlanState {
   pending: boolean
 }
 
+export type ApprovalPolicy = 'ask' | 'never'
+export type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
+
+export interface PendingApprovalState {
+  requestId: string
+  toolName: string
+  callId?: string
+  reason?: string
+  argumentsSummary?: string
+}
+
+export interface UserQuestionOption {
+  label: string
+  description?: string
+}
+
+export interface UserQuestionItem {
+  id: string
+  question: string
+  header?: string
+  detail?: string
+  options?: UserQuestionOption[]
+  multiSelect?: boolean
+  intent?:
+    | { kind: 'plan-review'; approve: string; callId?: string }
+    | { kind: 'approval'; approve: string; reject: string; always?: string }
+}
+
+export interface PendingQuestionState {
+  requestId: string
+  callId?: string
+  questions: UserQuestionItem[]
+}
+
+export interface UserQuestionAnswerItem {
+  id: string
+  selected: string[]
+  custom?: string
+}
+
 interface SessionContextType {
   sessions: SessionHeader[]
   currentSessionId: string | null
@@ -46,6 +86,9 @@ interface SessionContextType {
   telemetry: TelemetryStats
   planState: PlanState
   todos: TodoItem[]
+  approvalPolicy: ApprovalPolicy
+  pendingApproval: PendingApprovalState | null
+  pendingQuestion: PendingQuestionState | null
   activeTab: 'chat' | 'trajectory'
   setActiveTab: (tab: 'chat' | 'trajectory') => void
   switchSession: (sessionId: string) => Promise<void>
@@ -56,6 +99,10 @@ interface SessionContextType {
   steer: (message: string) => Promise<void>
   togglePlanMode: (active: boolean) => Promise<void>
   approvePlan: () => Promise<void>
+  decideApproval: (requestId: string, outcome: 'allowed-once' | 'rejected' | 'cancelled') => Promise<void>
+  setApprovalPolicy: (policy: ApprovalPolicy) => Promise<void>
+  answerQuestion: (requestId: string, answers: UserQuestionAnswerItem[]) => Promise<void>
+  cancelQuestion: (requestId: string) => Promise<void>
   exportSessionLog: () => void
   selectedModel: string
   setSelectedModel: (model: string) => void
@@ -368,6 +415,119 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return []
   }, [events])
 
+  const approvalPolicy = useMemo<ApprovalPolicy>(() => {
+    for (let i = events.length - 1; i >= 0; i--) {
+      if (events[i].type === 'approval/policy') {
+        return events[i].data?.policy === 'never' ? 'never' : 'ask'
+      }
+    }
+    return 'ask'
+  }, [events])
+
+  const pendingApproval = useMemo<PendingApprovalState | null>(() => {
+    const decided = new Set<string>()
+    for (let i = events.length - 1; i >= 0; i--) {
+      const evt = events[i]
+      if (evt.type === 'approval/decided' && evt.data?.requestId) {
+        decided.add(evt.data.requestId)
+      } else if (evt.type === 'approval/asked' && evt.data?.requestId) {
+        if (!decided.has(evt.data.requestId)) {
+          return {
+            requestId: evt.data.requestId,
+            toolName: evt.data.toolName,
+            callId: evt.data.callId,
+            reason: evt.data.reason,
+            argumentsSummary: evt.data.argumentsSummary,
+          }
+        }
+      }
+    }
+    return null
+  }, [events])
+
+  const pendingQuestion = useMemo<PendingQuestionState | null>(() => {
+    const answered = new Set<string>()
+    for (let i = events.length - 1; i >= 0; i--) {
+      const evt = events[i]
+      if (evt.type === 'user-questions/answered' && evt.data?.requestId) {
+        answered.add(evt.data.requestId)
+      } else if (evt.type === 'user-questions/asked' && evt.data?.requestId) {
+        if (!answered.has(evt.data.requestId)) {
+          return {
+            requestId: evt.data.requestId,
+            callId: evt.data.callId,
+            questions: evt.data.questions || [],
+          }
+        }
+      }
+    }
+    return null
+  }, [events])
+
+  const decideApproval = useCallback(
+    async (requestId: string, outcome: 'allowed-once' | 'rejected' | 'cancelled') => {
+      if (!currentSessionId) return
+      try {
+        await fetch(`/api/sessions/${currentSessionId}/approval`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ requestId, outcome }),
+        })
+      } catch (err) {
+        console.error('Failed to submit approval decision:', err)
+      }
+    },
+    [currentSessionId],
+  )
+
+  const setApprovalPolicy = useCallback(
+    async (policy: ApprovalPolicy) => {
+      if (!currentSessionId) return
+      try {
+        await fetch(`/api/sessions/${currentSessionId}/approval/policy`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ policy }),
+        })
+      } catch (err) {
+        console.error('Failed to update approval policy:', err)
+      }
+    },
+    [currentSessionId],
+  )
+
+  const answerQuestion = useCallback(
+    async (requestId: string, answers: UserQuestionAnswerItem[]) => {
+      if (!currentSessionId) return
+      try {
+        await fetch(`/api/sessions/${currentSessionId}/questions/answer`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ requestId, answers }),
+        })
+      } catch (err) {
+        console.error('Failed to submit question answer:', err)
+      }
+    },
+    [currentSessionId],
+  )
+
+  const cancelQuestion = useCallback(
+    async (requestId: string) => {
+      if (!currentSessionId) return
+      try {
+        await fetch(`/api/sessions/${currentSessionId}/questions/answer`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ requestId, cancelled: true }),
+        })
+      } catch (err) {
+        console.error('Failed to cancel question:', err)
+      }
+    },
+    [currentSessionId],
+  )
+
   const togglePlanMode = useCallback(
     async (active: boolean) => {
       if (!currentSessionId) return
@@ -437,6 +597,9 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         telemetry,
         planState,
         todos,
+        approvalPolicy,
+        pendingApproval,
+        pendingQuestion,
         activeTab,
         setActiveTab,
         switchSession,
@@ -447,6 +610,10 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         steer,
         togglePlanMode,
         approvePlan,
+        decideApproval,
+        setApprovalPolicy,
+        answerQuestion,
+        cancelQuestion,
         exportSessionLog,
         selectedModel,
         setSelectedModel,

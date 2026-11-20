@@ -6,6 +6,8 @@ import { TrajectoryStream } from './components/TrajectoryStream'
 import { FloatingInputArea } from './components/FloatingInputArea'
 import { TodoList } from './components/TodoList'
 import { EventReplayView } from './components/EventReplayView'
+import { ApprovalCard } from './components/ApprovalCard'
+import { QuestionCard } from './components/QuestionCard'
 
 export const AppContent: React.FC = () => {
   const [isCollapsed, setIsCollapsed] = useState(false)
@@ -26,6 +28,8 @@ export const AppContent: React.FC = () => {
         <main className="flex-1 flex flex-col overflow-hidden relative">
           <TodoList />
           {activeTab === 'trajectory' ? <EventReplayView /> : <TrajectoryStream />}
+          <ApprovalCard />
+          <QuestionCard />
           <FloatingInputArea />
         </main>
       </div>

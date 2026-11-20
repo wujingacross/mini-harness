@@ -14,7 +14,7 @@ export interface PlanModeConfig {
 
 export type PlanApprovalDecision =
   | { approved: true }
-  | { approved: false; feedback?: string }
+  | { approved: false; feedback?: string; cancelled?: boolean }
 
 export type PlanApprovalHandler = (plan: string, session: Session) => Promise<PlanApprovalDecision>
 

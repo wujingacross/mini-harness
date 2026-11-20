@@ -15,6 +15,8 @@ import AgentLoop from '../agent-loop/index.js'
 import CompactionEngine from '../compaction/index.js'
 import PlanMode from '../plan/index.js'
 import ToolTodo from '../todo/index.js'
+import ApprovalPlugin from '../approval/index.js'
+import InteractionPlugin from '../interaction/index.js'
 import { existsSync } from 'node:fs'
 import { execSync } from 'node:child_process'
 import WebServer from '../web/index.js'
@@ -61,7 +63,9 @@ async function main() {
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(AgentLoop)
   await ctx.plugin(CompactionEngine)
-  await ctx.plugin(PlanMode)
+  await ctx.plugin(ApprovalPlugin, { defaultPolicy: 'ask', enableToolGuard: true })
+  await ctx.plugin(InteractionPlugin)
+  await ctx.plugin(PlanMode, { autoApprove: false })
   await ctx.plugin(ToolTodo)
 
   // 3. 注册系统提示词

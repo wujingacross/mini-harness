@@ -22,6 +22,7 @@ export interface ToolExecution {
   name: string
   arguments: Record<string, unknown>
   session?: Session
+  signal?: AbortSignal
 }
 
 export interface ToolExecutionResult {

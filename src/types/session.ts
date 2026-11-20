@@ -64,6 +64,52 @@ export interface SessionEventMap {
 
   // 结构化任务待办列表 (Todo Tracking)
   'todo/write': { todos: Array<{ id?: string; content: string; status: 'pending' | 'in_progress' | 'completed' }> }
+
+  // 权限审批审计事件 (Approval Seam — log-only，不进入模型上下文)
+  'approval/policy': { policy: 'ask' | 'never' }
+  'approval/asked': {
+    requestId: string
+    toolName: string
+    callId?: string
+    reason?: string
+    argumentsSummary?: string
+  }
+  'approval/decided': {
+    requestId: string
+    toolName: string
+    callId?: string
+    outcome: 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
+  }
+
+  // 人机问答与计划审查交互事件 (User Questions Seam — log-only，结果通过 tool/result 进入模型上下文)
+  'user-questions/asked': {
+    requestId: string
+    callId?: string
+    questions: Array<{
+      id: string
+      question: string
+      header?: string
+      detail?: string
+      options?: Array<{ label: string; description?: string }>
+      multiSelect?: boolean
+      intent?: {
+        kind: 'plan-review'
+        approve: string
+        callId?: string
+      } | {
+        kind: 'approval'
+        approve: string
+        reject: string
+        always?: string
+      }
+    }>
+  }
+  'user-questions/answered': {
+    requestId: string
+    callId?: string
+    status: 'answered' | 'cancelled'
+    answers?: Array<{ id: string; selected: string[]; custom?: string }>
+  }
 }
 
 export type SessionEventType = keyof SessionEventMap

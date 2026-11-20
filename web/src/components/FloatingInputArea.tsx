@@ -9,9 +9,22 @@ const DEFAULT_MODELS = [
 ]
 
 export const FloatingInputArea: React.FC = () => {
-  const { sendPrompt, cancel, steer, isRunning, telemetry, selectedModel, setSelectedModel } = useSession()
+  const {
+    sendPrompt,
+    cancel,
+    steer,
+    isRunning,
+    telemetry,
+    selectedModel,
+    setSelectedModel,
+    planState,
+    togglePlanMode,
+    approvalPolicy,
+    setApprovalPolicy,
+  } = useSession()
   const [text, setText] = useState('')
   const [showModelDropdown, setShowModelDropdown] = useState(false)
+  const [showPolicyDropdown, setShowPolicyDropdown] = useState(false)
   const [availableModels, setAvailableModels] = useState<string[]>(() => {
     const list = [...DEFAULT_MODELS]
     if (typeof window !== 'undefined') {
@@ -109,25 +122,83 @@ export const FloatingInputArea: React.FC = () => {
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="给智能体发送消息"
+          placeholder={planState.active ? '描述你的任务以生成计划' : '发消息或创建任务, / 调用指令（如 /plan, /compact）'}
           className="w-full bg-transparent px-2 py-1 text-sm text-slate-800 placeholder-slate-400 resize-none focus:outline-none leading-relaxed select-text"
         />
 
         {/* Bottom Control Row */}
         <div className="flex items-center justify-between pt-1 border-t border-slate-100/80 text-xs">
           {/* Left Controls */}
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-2 relative">
             <button
               className="w-6 h-6 rounded-md hover:bg-slate-100 text-slate-500 flex items-center justify-center transition cursor-pointer"
-              title="添加上下文"
+              title="快速填入 /plan 指令"
+              onClick={() => setText((prev) => (prev.startsWith('/plan') ? prev : `/plan ${prev}`))}
             >
               <i className="fa-solid fa-plus text-xs"></i>
             </button>
-            <div className="px-2 py-1 rounded-md hover:bg-slate-100 text-slate-600 flex items-center gap-1.5 cursor-pointer text-[11px] font-medium border border-slate-200">
-              <i className="fa-regular fa-folder text-[10px] text-slate-400"></i>
-              <span>Workspace Write</span>
-              <i className="fa-solid fa-chevron-down text-[8px] text-slate-400"></i>
+
+            {/* Approval Policy Selector */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowPolicyDropdown((prev) => !prev)}
+                className={`px-2 py-1 rounded-md hover:bg-slate-100 flex items-center gap-1.5 cursor-pointer text-[11px] font-medium border transition ${
+                  approvalPolicy === 'never'
+                    ? 'border-rose-200 bg-rose-50/60 text-rose-700'
+                    : 'border-slate-200 text-slate-600'
+                }`}
+                title="高危操作审批策略（Ask: 弹窗确认 / Never: 自动拒绝）"
+              >
+                <i className="fa-solid fa-shield-halved text-[10px]" />
+                <span>{approvalPolicy === 'ask' ? '审批: Ask' : '审批: Never'}</span>
+                <i className="fa-solid fa-chevron-down text-[8px] text-slate-400" />
+              </button>
+              {showPolicyDropdown && (
+                <div className="absolute left-0 bottom-8 w-44 bg-white border border-slate-200 rounded-lg shadow-xl py-1 z-30 text-xs">
+                  <div className="px-3 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider border-b border-slate-100">
+                    会话审批策略
+                  </div>
+                  <div
+                    onClick={() => {
+                      setApprovalPolicy('ask')
+                      setShowPolicyDropdown(false)
+                    }}
+                    className={`px-3 py-1.5 hover:bg-slate-100 cursor-pointer text-[11px] flex items-center justify-between ${
+                      approvalPolicy === 'ask' ? 'text-blue-600 font-semibold bg-blue-50/40' : 'text-slate-700'
+                    }`}
+                  >
+                    <span>Ask（高危前弹窗审批）</span>
+                    {approvalPolicy === 'ask' && <i className="fa-solid fa-check text-[10px]" />}
+                  </div>
+                  <div
+                    onClick={() => {
+                      setApprovalPolicy('never')
+                      setShowPolicyDropdown(false)
+                    }}
+                    className={`px-3 py-1.5 hover:bg-slate-100 cursor-pointer text-[11px] flex items-center justify-between ${
+                      approvalPolicy === 'never' ? 'text-rose-600 font-semibold bg-rose-50/40' : 'text-slate-700'
+                    }`}
+                  >
+                    <span>Never（一律静默拒绝）</span>
+                    {approvalPolicy === 'never' && <i className="fa-solid fa-check text-[10px]" />}
+                  </div>
+                </div>
+              )}
             </div>
+
+            {/* Official PlanChip when Plan Mode is active */}
+            {planState.active && (
+              <button
+                type="button"
+                onClick={() => togglePlanMode(false)}
+                title="plan mode 已开启 — 点击关闭（/plan off）"
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100/90 hover:bg-amber-200/80 text-amber-800 text-[11px] font-medium cursor-pointer transition"
+              >
+                <span>Plan</span>
+                <i className="fa-solid fa-circle-xmark text-[10px] opacity-75" />
+              </button>
+            )}
           </div>
 
           {/* Right Controls */}
