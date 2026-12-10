@@ -301,6 +301,11 @@ export class ReactLoopAgent implements Agent {
         }
       }
 
+      // Async Pre-step 钩子（如动态技能目录发布与 /skill-name 指令解析）
+      if (!signal.aborted) {
+        await this.ctx.parallel('agent/pre-step', this, turn, step, signal)
+      }
+
       // 1. 装配提示词
       const assembly = await this.ctx.systemPrompt.assemble(this.session)
       const systemText = [renderPrompt(assembly, this.session), this.options.systemPrompt].filter(Boolean).join('\n\n')

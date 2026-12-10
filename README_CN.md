@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/wujingacross/mini-harness"><img src="https://img.shields.io/badge/GitHub-mini--harness-blue?logo=github" alt="GitHub"></a>
-  <a href="https://github.com/wujingacross/mini-harness/releases"><img src="https://img.shields.io/badge/Release-v1.5.0-green" alt="Release"></a>
+  <a href="https://github.com/wujingacross/mini-harness/releases"><img src="https://img.shields.io/badge/Release-v1.6.0-green" alt="Release"></a>
   <a href="https://github.com/wujingacross/mini-harness/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow" alt="License"></a>
   <a href="https://api.deepseek.com"><img src="https://img.shields.io/badge/LLM-DeepSeek--V3%20%7C%20DeepSeek--R1-4D6BFE" alt="DeepSeek"></a>
   <a href="https://zed.dev"><img src="https://img.shields.io/badge/Protocol-ACP%20(Zed%20Editor)-orange" alt="ACP"></a>
@@ -33,6 +33,7 @@ Mini Harness 将官方 Monorepo 中庞杂的 `@deepseek-ai/dsh-*` 多包体系�
 | `@deepseek-ai/dsh-tool-todo` | [`src/todo/`](src/todo/) | 结构化 `todo_write` 工具、全量置换防漂移、单/并发状态管控与 `deriveTodos` 投影 |
 | `@deepseek-ai/dsh-user-approval` | [`src/approval/`](src/approval/) | Fail-closed `ctx.approval` 权限审批、`approval/request` waterfall、仅审计日志与高危工具守卫 |
 | `@deepseek-ai/dsh-user-questions` / `tool-ask-user` | [`src/interaction/`](src/interaction/) | `ctx.userQuestions` 人机问答、`ask_user_question` 工具与统一 `plan-review` 计划待审卡片 |
+| `@deepseek-ai/dsh-skill` / `skill-filesystem` / `tool-skill` | [`src/skill/`](src/skill/) | `.dsh/skills` / `.agents/skills` 优先级发现、`skill` 渐进加载、`modelInvocable` / `userInvocable` 双策略与 `/skill-name` 触发 |
 | `@deepseek-ai/dsh-tool-fs` / `tool-str-replace-editor` | [`src/tools/file.ts`](src/tools/file.ts) | `view_file` 切片查看、`replace_file_content` 精确局部替换、`write_to_file` |
 | `@deepseek-ai/dsh-tool-fs-search` | [`src/tools/search.ts`](src/tools/search.ts) | `find_by_name` Glob 文件查找、`grep_search` 正则代码检索 |
 | `@deepseek-ai/dsh-acp` | [`src/acp/`](src/acp/) | JSON-RPC 2.0 双工网关，连接 **Zed** 等现代 IDE 编辑器 |
@@ -210,7 +211,7 @@ pnpm run demo:web
 - [x] **Milestone 8 (v1.3.0)**: 上下文自动压缩与截断管理（三段式原子事务锁、Tool 配对保护、无损日志投影遮蔽、`/compact` 交互指令与 Web 视图可视化）
 - [x] **Milestone 9 (v1.4.0)**: 任务规划模式与结构化待办管理（`@deepseek-ai/dsh-plan-mode` / `dsh-tool-todo`，支持 `/plan` 指令拦截、`exit_plan_mode` 人工审查、全量置换 `todo_write` 与 Web 控制台任务进度面板）
 - [x] **Milestone 10 (v1.5.0)**: 人机协同问答与敏感操作权限审批（拆分 `ctx.approval` fail-closed 高危拦截与 `ctx.userQuestions` + `ask_user_question`，并补齐 M9 Web 端 `PlanReviewPanel` 审查闭环）
-- [ ] **Milestone 11**: 动态技能系统与渐进式扩展加载（`@deepseek-ai/dsh-skill`）
+- [x] **Milestone 11 (v1.6.0)**: 动态技能系统与渐进式扩展加载（`.dsh/skills` / `.agents/skills` 优先级发现、`skill` 加载工具、`modelInvocable` / `userInvocable` 双策略、`/skill-name` 手势与 Web 技能菜单）
 - [ ] **Milestone 12**: 多智能体协同委派架构（`@deepseek-ai/dsh-subagent`）
 
 ---
@@ -228,6 +229,7 @@ pnpm run demo:web
 * 📖 [Milestone 8 上下文自动压缩与截断管理指南](docs/08-milestone8-compaction-guide.md)
 * 📖 [Milestone 9 任务规划模式与结构化待办实战指南](docs/09-milestone9-plan-mode-and-todo-guide.md)
 * 📖 [Milestone 10 人机协同问答与敏感操作权限审批指南](docs/10-milestone10-approval-and-interaction-guide.md)
+* 📖 [Milestone 11 动态技能系统与渐进式扩展加载指南](docs/11-milestone11-skill-system-guide.md)
 * 🧭 [Mini Harness 核心架构演进路线图 (Milestones 10 ~ 13+)](docs/architecture-roadmap.md)
 
 ---

@@ -34,6 +34,7 @@ declare module 'cordis' {
     'agent/turn-start'(agent: Agent, turn: number): void
     'agent/turn-end'(agent: Agent, turn: number, reason: TurnEndReason): void
     'agent/step-start'(agent: Agent, turn: number, step: number): void
+    'agent/pre-step'(agent: Agent, turn: number, step: number, signal?: AbortSignal): Promise<void> | void
     'agent/step-end'(agent: Agent, turn: number, step: number): void
     'agent/chunk'(agent: Agent, chunk: StreamChunk): void
     'agent/tool-call'(agent: Agent, call: { id: string; name: string; arguments: Record<string, unknown> }): void

@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/wujingacross/mini-harness"><img src="https://img.shields.io/badge/GitHub-mini--harness-blue?logo=github" alt="GitHub"></a>
-  <a href="https://github.com/wujingacross/mini-harness/releases"><img src="https://img.shields.io/badge/Release-v1.5.0-green" alt="Release"></a>
+  <a href="https://github.com/wujingacross/mini-harness/releases"><img src="https://img.shields.io/badge/Release-v1.6.0-green" alt="Release"></a>
   <a href="https://github.com/wujingacross/mini-harness/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow" alt="License"></a>
   <a href="https://api.deepseek.com"><img src="https://img.shields.io/badge/LLM-DeepSeek--V3%20%7C%20DeepSeek--R1-4D6BFE" alt="DeepSeek"></a>
   <a href="https://zed.dev"><img src="https://img.shields.io/badge/Protocol-ACP%20(Zed%20Editor)-orange" alt="ACP"></a>
@@ -31,6 +31,7 @@ Mini Harness maps the multi-package complexity of official `@deepseek-ai/dsh-*` 
 | `@deepseek-ai/dsh-tool-todo` | [`src/todo/`](src/todo/) | Structured `todo_write` tool, whole-list replace, concurrency control & `deriveTodos` state projection |
 | `@deepseek-ai/dsh-user-approval` | [`src/approval/`](src/approval/) | Fail-closed `ctx.approval` seam, `approval/request` waterfall, audit-only events & high-risk tool guard |
 | `@deepseek-ai/dsh-user-questions` / `tool-ask-user` | [`src/interaction/`](src/interaction/) | `ctx.userQuestions` seam, `ask_user_question` tool & unified `plan-review` intent cards |
+| `@deepseek-ai/dsh-skill` / `skill-filesystem` / `tool-skill` | [`src/skill/`](src/skill/) | Priority-based `SKILL.md` discovery, `skill` progressive loader, `modelInvocable` / `userInvocable` policy & `/skill-name` invocation |
 | `@deepseek-ai/dsh-tool-fs` / `tool-str-replace-editor` | [`src/tools/file.ts`](src/tools/file.ts) | `view_file` line slicing, `replace_file_content` surgical editing, `write_to_file` |
 | `@deepseek-ai/dsh-tool-fs-search` | [`src/tools/search.ts`](src/tools/search.ts) | `find_by_name` glob search, `grep_search` regex code search |
 | `@deepseek-ai/dsh-acp` | [`src/acp/`](src/acp/) | JSON-RPC 2.0 stdio gateway connecting **Zed** & ACP editors |
@@ -202,7 +203,7 @@ pnpm run demo:web
 - [x] **Milestone 8 (v1.3.0)**: Context Compaction & Token Management (Token pressure check, atomic 3-phase compaction lock, tool pairing balance, `/compact` manual trigger & Web visual summary)
 - [x] **Milestone 9 (v1.4.0)**: Plan Mode & Structured Todo Tracking (`/plan` command, `plan:policy` prompt injection, `exit_plan_mode` review, `todo_write` task checklist & Web console progress bar)
 - [x] **Milestone 10 (v1.5.0)**: Human-in-the-Loop Interaction & Sensitive Tool Approval (`ctx.approval` fail-closed guard, `ctx.userQuestions` + `ask_user_question`, unified Web `PlanReviewPanel` & approval policy switcher)
-- [ ] **Milestone 11**: Dynamic Skill System & Progressive Loading (`@deepseek-ai/dsh-skill`)
+- [x] **Milestone 11 (v1.6.0)**: Dynamic Skill System & Progressive Loading (`.dsh/skills` / `.agents/skills` priority discovery, `skill` tool, `modelInvocable` / `userInvocable` policy, `/skill-name` gesture & Web skills menu)
 - [ ] **Milestone 12**: Subagent & Multi-Agent Task Delegation (`@deepseek-ai/dsh-subagent`)
 
 ---
@@ -219,6 +220,7 @@ pnpm run demo:web
 * 📖 [Milestone 8 Context Compaction & Token Management Guide](docs/08-milestone8-compaction-guide.md)
 * 📖 [Milestone 9 Plan Mode & Structured Todo Tracking Guide](docs/09-milestone9-plan-mode-and-todo-guide.md)
 * 📖 [Milestone 10 Human-in-the-Loop Approval & User Questions Guide](docs/10-milestone10-approval-and-interaction-guide.md)
+* 📖 [Milestone 11 Dynamic Skill System & Progressive Loading Guide](docs/11-milestone11-skill-system-guide.md)
 * 🧭 [Architecture Evolution Roadmap (Milestones 10 ~ 13+)](docs/architecture-roadmap.md)
 
 ---

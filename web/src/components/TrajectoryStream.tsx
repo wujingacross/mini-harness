@@ -214,6 +214,16 @@ export const TrajectoryStream: React.FC = () => {
             summary: summaryText,
           },
         })
+      } else if (evt.type === 'skill/catalog') {
+        // 模型侧渐进式技能索引 <system-reminder>，不在主对话流中刷屏（可在轨迹标签页查看）
+      } else if (evt.type === 'skill/invoked') {
+        flushStreamingThink()
+        flushStreamingText()
+        list.push({
+          kind: 'system',
+          id: `skill_inv_${evt.seq ?? list.length}`,
+          content: `⚡ 已显式激活技能 /${evt.data?.name || 'unknown'} 并注入完整指令上下文`,
+        })
       } else if (evt.type === 'context/message') {
         flushStreamingThink()
         flushStreamingText()
@@ -370,6 +380,10 @@ export const TrajectoryStream: React.FC = () => {
               paramText = qs.length === 1 && qs[0]?.question
                 ? qs[0].question
                 : `向用户提出 ${qs.length} 个问题`
+            } else if (tool.name === 'skill') {
+              icon = 'fa-wand-magic-sparkles'
+              label = 'Skill'
+              paramText = tool.args?.name ? `加载技能 · ${tool.args.name}` : '加载技能指令'
             }
 
             return (

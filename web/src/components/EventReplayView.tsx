@@ -76,6 +76,12 @@ export const EventReplayView: React.FC = () => {
         icon: 'fa-box-archive',
       }
     }
+    if (type.startsWith('skill/')) {
+      return {
+        bg: 'bg-teal-50 text-teal-700 border-teal-200',
+        icon: 'fa-wand-magic-sparkles',
+      }
+    }
     return {
       bg: 'bg-slate-50 text-slate-700 border-slate-200',
       icon: 'fa-cube',
@@ -129,6 +135,21 @@ export const EventReplayView: React.FC = () => {
     }
     if (evt.type === 'step/end') {
       return <span className="text-xs text-slate-500">Step {data.step} 结束</span>
+    }
+    if (evt.type === 'skill/catalog') {
+      const count = Array.isArray(data.entries) ? data.entries.length : 0
+      return (
+        <span className="font-mono text-xs text-teal-700">
+          {data.update ? '刷新' : '发布'}模型可见技能目录 ({count} 项)
+        </span>
+      )
+    }
+    if (evt.type === 'skill/invoked') {
+      return (
+        <span className="font-mono text-xs text-teal-700">
+          用户显式激活技能 <strong>/{data.name}</strong>
+        </span>
+      )
     }
     return <span className="text-xs text-slate-500">{JSON.stringify(data).slice(0, 60)}</span>
   }

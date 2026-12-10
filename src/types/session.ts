@@ -110,6 +110,21 @@ export interface SessionEventMap {
     status: 'answered' | 'cancelled'
     answers?: Array<{ id: string; selected: string[]; custom?: string }>
   }
+
+  // 动态技能系统 (Skill Seam — 渐进式目录发现与用户显式 /skill-name 激活)
+  'skill/catalog': {
+    digest: string
+    update?: true
+    incomplete?: true
+    entries: Array<{ name: string; description: string }>
+    content: string
+  }
+  'skill/invoked': {
+    name: string
+    content: string
+    source: 'user-command'
+    messageSeq?: number
+  }
 }
 
 export type SessionEventType = keyof SessionEventMap

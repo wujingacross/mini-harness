@@ -143,6 +143,24 @@ export class Session {
           messages.push({ role: 'user', content: renderTagged('steering', structuredClone(content), source) })
           break
         }
+        case 'skill/catalog': {
+          if (event.data.content) {
+            messages.push({
+              role: 'user',
+              content: [{ type: 'text', text: event.data.content }],
+            })
+          }
+          break
+        }
+        case 'skill/invoked': {
+          if (event.data.content) {
+            messages.push({
+              role: 'user',
+              content: [{ type: 'text', text: event.data.content }],
+            })
+          }
+          break
+        }
       }
     }
     return messages

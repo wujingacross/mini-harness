@@ -17,6 +17,7 @@ import PlanMode from '../plan/index.js'
 import ToolTodo from '../todo/index.js'
 import ApprovalPlugin from '../approval/index.js'
 import InteractionPlugin from '../interaction/index.js'
+import SkillPlugin from '../skill/index.js'
 import { existsSync } from 'node:fs'
 import { execSync } from 'node:child_process'
 import WebServer from '../web/index.js'
@@ -67,6 +68,7 @@ async function main() {
   await ctx.plugin(InteractionPlugin)
   await ctx.plugin(PlanMode, { autoApprove: false })
   await ctx.plugin(ToolTodo)
+  await ctx.plugin(SkillPlugin, { defaultCwd: process.cwd() })
 
   // 3. 注册系统提示词
   ctx.systemPrompt.section({

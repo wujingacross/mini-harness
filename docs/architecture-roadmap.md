@@ -1,6 +1,6 @@
 # Mini Harness 核心架构演进路线图 (Architecture Roadmap)
 
-> **当前基线**: `v1.5.0`（已完成 Milestone 1 ~ 10：Cordis 4 微内核、事件溯源 Session、JSONL/SQLite 持久化、ACP IDE 网关、系统韧性守卫、专业代码读写与检索工具链、React 19 Web 控制台、上下文自动压缩、Plan Mode & Todo、人机协同问答与权限审批）
+> **当前基线**: `v1.6.0`（已完成 Milestone 1 ~ 11：Cordis 4 微内核、事件溯源 Session、JSONL/SQLite 持久化、ACP IDE 网关、系统韧性守卫、专业代码读写与检索工具链、React 19 Web 控制台、上下文自动压缩、Plan Mode & Todo、人机协同问答与权限审批、动态技能系统）
 > **演进方针**: 持续对齐最新版官方 `deepseek-harness` 的底层微内核本质（Cordis 插件容器、事件溯源日志、`deriveMessages()` 投影、Capability Seams），聚焦核心 Agent 基础设施，剥离商业化与产品外围复杂度。
 
 ---
@@ -13,7 +13,7 @@
 | **Milestone 8** | ✅ 已完成 | 上下文自动压缩与 Token 管理 | `@deepseek-ai/dsh-compaction` | 三段式事务锁、Tool 成对保护、无损投影遮蔽、`/compact` (`v1.3.0`) |
 | **Milestone 9** | ✅ 已完成 | 任务规划模式与结构化待办管理 | `@deepseek-ai/dsh-plan-mode`<br>`@deepseek-ai/dsh-tool-todo` | `plan/mode` 状态机、`plan:policy` 硬拦截、`todo_write` 全量置换 (`v1.4.0`) |
 | **Milestone 10** | ✅ 已完成 | 人机协同问答与敏感操作权限审批 | `@deepseek-ai/dsh-user-approval`<br>`@deepseek-ai/dsh-user-questions`<br>`@deepseek-ai/dsh-tool-ask-user` | 拆分 `ctx.approval` 与 `ctx.userQuestions` 双接缝、`ask_user_question` 工具、高危操作 fail-closed 拦截、补齐 M9 `PlanReviewPanel` 审查闭环 (`v1.5.0`) |
-| **Milestone 11** | 📋 规划中 | 动态技能系统与渐进式扩展加载 | `@deepseek-ai/dsh-skill`<br>`@deepseek-ai/dsh-skill-filesystem`<br>`@deepseek-ai/dsh-tool-skill` | `SKILL.md` 目录发现与优先级覆盖、`skill` 按需加载工具、`modelInvocable` / `userInvocable` 双调用策略 |
+| **Milestone 11** | ✅ 已完成 | 动态技能系统与渐进式扩展加载 | `@deepseek-ai/dsh-skill`<br>`@deepseek-ai/dsh-skill-filesystem`<br>`@deepseek-ai/dsh-tool-skill` | `SKILL.md` 目录发现与优先级覆盖、`skill` 按需加载工具、`modelInvocable` / `userInvocable` 双调用策略 (`v1.6.0`) |
 | **Milestone 12** | 📋 规划中 | 多智能体协同与树状任务委派 | `@deepseek-ai/dsh-subagent`<br>`@deepseek-ai/dsh-subagent-spawn-in-process`<br>`@deepseek-ai/dsh-tool-subagent` / `control` | 同进程父子激活（共享 `SessionStore`）、非阻塞委派与控制工具拆分（`subagent` / `send_message` / `list_agents` / `interrupt`） |
 | **Milestone 13+** | 🔭 远期探索 | 增量状态投影与代码编排工具调用 | `@deepseek-ai/dsh-session-projection`<br>`@deepseek-ai/dsh-ptc-runtime` | 事件增量折叠视图（替代全量重算）、Programmatic Tool Calling (PTC) |
 

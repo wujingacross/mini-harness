@@ -76,6 +76,17 @@ export interface UserQuestionAnswerItem {
   custom?: string
 }
 
+export interface SkillSummaryItem {
+  name: string
+  description: string
+  whenToUse?: string
+  source: string
+  invocation: {
+    modelInvocable: boolean
+    userInvocable: boolean
+  }
+}
+
 interface SessionContextType {
   sessions: SessionHeader[]
   currentSessionId: string | null
@@ -89,6 +100,8 @@ interface SessionContextType {
   approvalPolicy: ApprovalPolicy
   pendingApproval: PendingApprovalState | null
   pendingQuestion: PendingQuestionState | null
+  skills: SkillSummaryItem[]
+  refreshSkills: () => Promise<void>
   activeTab: 'chat' | 'trajectory'
   setActiveTab: (tab: 'chat' | 'trajectory') => void
   switchSession: (sessionId: string) => Promise<void>
@@ -117,6 +130,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [isRunning, setIsRunning] = useState(false)
   const [turnCount, setTurnCount] = useState(0)
   const [stepCount, setStepCount] = useState(0)
+  const [skills, setSkills] = useState<SkillSummaryItem[]>([])
   const [activeTab, setActiveTab] = useState<'chat' | 'trajectory'>('chat')
   const [selectedModel, setSelectedModelState] = useState<string>(() => {
     if (typeof window !== 'undefined') {
@@ -147,6 +161,18 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       console.error('Failed to load sessions:', err)
     }
     return []
+  }, [])
+
+  const refreshSkills = useCallback(async () => {
+    try {
+      const res = await fetch('/api/skills')
+      if (res.ok) {
+        const data = await res.json()
+        setSkills(Array.isArray(data?.skills) ? data.skills : [])
+      }
+    } catch {
+      // ignore fetch errors
+    }
   }, [])
 
   const connectSSE = useCallback((sessionId: string) => {
@@ -568,6 +594,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   useEffect(() => {
     let isMounted = true
+    refreshSkills()
     loadSessions().then((list) => {
       if (isMounted) {
         if (list.length > 0) {
@@ -600,6 +627,8 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         approvalPolicy,
         pendingApproval,
         pendingQuestion,
+        skills,
+        refreshSkills,
         activeTab,
         setActiveTab,
         switchSession,

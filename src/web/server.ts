@@ -13,6 +13,7 @@ import {
   type AskUserQuestionAnswer,
   type PendingUserQuestion,
 } from '../interaction/index.js'
+import type { SkillRegistry } from '../skill/index.js'
 
 export interface WebServerConfig {
   port?: number
@@ -390,7 +391,7 @@ export class WebServer extends Service {
 
     // POST /api/sessions - Create New Session
     if (pathname === '/api/sessions' && method === 'POST') {
-      const newSession = this.ctx.sessions.create()
+      const newSession = this.ctx.sessions.create(undefined, undefined, { cwd: this.workspaceDir })
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ sessionId: newSession.id }))
       return
@@ -691,6 +692,20 @@ export class WebServer extends Service {
       pending.resolve({ answers })
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ status: 'answered', requestId: pending.info.requestId }))
+      return
+    }
+
+    // GET /api/skills - List Discovered Skills
+    if (pathname === '/api/skills' && method === 'GET') {
+      const skillsRegistry = this.ctx.get('skills') as SkillRegistry | undefined
+      if (!skillsRegistry) {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ skills: [], complete: true }))
+        return
+      }
+      const snapshot = await skillsRegistry.snapshot({ cwd: this.workspaceDir })
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ skills: snapshot.skills, complete: snapshot.complete }))
       return
     }
 

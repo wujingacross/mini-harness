@@ -102,7 +102,9 @@ export class CompactionEngine extends Service {
         e.type === 'tool/call' ||
         e.type === 'tool/result' ||
         e.type === 'context/message' ||
-        e.type === 'steering/message'
+        e.type === 'steering/message' ||
+        e.type === 'skill/catalog' ||
+        e.type === 'skill/invoked'
       ) {
         activeSeqs.push(e.seq)
       }

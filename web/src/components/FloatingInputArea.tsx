@@ -21,10 +21,13 @@ export const FloatingInputArea: React.FC = () => {
     togglePlanMode,
     approvalPolicy,
     setApprovalPolicy,
+    skills,
+    refreshSkills,
   } = useSession()
   const [text, setText] = useState('')
   const [showModelDropdown, setShowModelDropdown] = useState(false)
   const [showPolicyDropdown, setShowPolicyDropdown] = useState(false)
+  const [showCommandsMenu, setShowCommandsMenu] = useState(false)
   const [availableModels, setAvailableModels] = useState<string[]>(() => {
     const list = [...DEFAULT_MODELS]
     if (typeof window !== 'undefined') {
@@ -130,13 +133,79 @@ export const FloatingInputArea: React.FC = () => {
         <div className="flex items-center justify-between pt-1 border-t border-slate-100/80 text-xs">
           {/* Left Controls */}
           <div className="flex items-center space-x-2 relative">
-            <button
-              className="w-6 h-6 rounded-md hover:bg-slate-100 text-slate-500 flex items-center justify-center transition cursor-pointer"
-              title="快速填入 /plan 指令"
-              onClick={() => setText((prev) => (prev.startsWith('/plan') ? prev : `/plan ${prev}`))}
-            >
-              <i className="fa-solid fa-plus text-xs"></i>
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                className="w-6 h-6 rounded-md hover:bg-slate-100 text-slate-500 flex items-center justify-center transition cursor-pointer"
+                title="指令与技能菜单 (/)"
+                onClick={() => {
+                  const next = !showCommandsMenu
+                  setShowCommandsMenu(next)
+                  if (next) void refreshSkills()
+                }}
+              >
+                <i className="fa-solid fa-plus text-xs"></i>
+              </button>
+
+              {showCommandsMenu && (
+                <div className="absolute left-0 bottom-8 w-72 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-30 text-xs max-h-72 overflow-y-auto">
+                  <div className="px-3 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider border-b border-slate-100">
+                    内置斜杠指令 (Commands)
+                  </div>
+                  {[
+                    { cmd: '/plan', desc: '进入或携带任务进入规划模式' },
+                    { cmd: '/plan off', desc: '立即退出规划模式' },
+                    { cmd: '/compact', desc: '手动压缩历史上下文释放 Token' },
+                  ].map((item) => (
+                    <div
+                      key={item.cmd}
+                      onClick={() => {
+                        setText((prev) => (prev.trim() ? `${item.cmd} ${prev}` : `${item.cmd} `))
+                        setShowCommandsMenu(false)
+                      }}
+                      className="px-3 py-1.5 hover:bg-slate-100 cursor-pointer flex items-center justify-between gap-2"
+                    >
+                      <span className="font-mono font-semibold text-blue-600">{item.cmd}</span>
+                      <span className="text-[11px] text-slate-500 truncate">{item.desc}</span>
+                    </div>
+                  ))}
+
+                  <div className="px-3 py-1 mt-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider border-y border-slate-100 flex items-center justify-between">
+                    <span>可用技能 (User Skills)</span>
+                    <span className="text-[9px] text-slate-400">
+                      {skills.filter((s) => s.invocation.userInvocable).length} 项
+                    </span>
+                  </div>
+                  {skills.filter((s) => s.invocation.userInvocable).length === 0 ? (
+                    <div className="px-3 py-2 text-[11px] text-slate-400 italic">
+                      未发现 .dsh/skills 或 .agents/skills 技能
+                    </div>
+                  ) : (
+                    skills
+                      .filter((s) => s.invocation.userInvocable)
+                      .map((skill) => (
+                        <div
+                          key={skill.name}
+                          onClick={() => {
+                            const token = `/${skill.name}`
+                            setText((prev) => (prev.includes(token) ? prev : `${token} ${prev}`))
+                            setShowCommandsMenu(false)
+                          }}
+                          className="px-3 py-1.5 hover:bg-slate-100 cursor-pointer space-y-0.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-semibold text-emerald-700">/{skill.name}</span>
+                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-100 text-slate-500">
+                              {skill.source}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">{skill.description}</div>
+                        </div>
+                      ))
+                  )}
+                </div>
+              )}
+            </div>
 
             {/* Approval Policy Selector */}
             <div className="relative">
