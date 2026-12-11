@@ -15,6 +15,7 @@ import {
 } from '../interaction/index.js'
 import type { SkillRegistry } from '../skill/index.js'
 import type { SubagentRuntime } from '../subagent/index.js'
+import type { SessionProjectionRegistry } from '../session-projection/index.js'
 
 export interface WebServerConfig {
   port?: number
@@ -199,19 +200,10 @@ export class WebServer extends Service {
     let agent = this.activeAgents.get(sessionId)
     const effectiveModel = model || this.defaultModel
     if (!agent) {
-      const existingSession = this.ctx.sessions.get(sessionId)
-      if (existingSession) {
-        agent = new ReactLoopAgent(this.ctx, `agent-${sessionId}`, existingSession, {
-          model: effectiveModel,
-          systemPrompt: this.defaultSystemPrompt,
-        })
-        this.ctx.agents.register(agent)
-      } else {
-        agent = this.ctx.agentLoop.createAgent(sessionId, {
-          model: effectiveModel,
-          systemPrompt: this.defaultSystemPrompt,
-        })
-      }
+      agent = this.ctx.agentLoop.createAgent(sessionId, {
+        model: effectiveModel,
+        systemPrompt: this.defaultSystemPrompt,
+      })
       this.activeAgents.set(sessionId, agent)
     } else if (model && (agent as any).options) {
       ;(agent as any).options.model = model
@@ -361,9 +353,18 @@ export class WebServer extends Service {
           }
 
           const createdAt = ses?.header?.createdAt || headerMap.get(id)?.createdAt || 0
+          const projectionRegistry = this.ctx.get('sessionProjections') as SessionProjectionRegistry | undefined
+          const summaryValues =
+            ses && projectionRegistry
+              ? projectionRegistry.snapshot(ses, projectionRegistry.summaryKeys()).values
+              : undefined
+
           const planMode = this.ctx.get('planMode') as PlanModeController | undefined
-          const planState = ses && planMode ? planMode.getState(ses) : { active: false, pending: false }
-          const todos = ses ? deriveTodos(ses) : []
+          const planState =
+            (summaryValues?.plan as { active: boolean; pending: boolean } | undefined) ??
+            (ses && planMode ? planMode.getState(ses) : { active: false, pending: false })
+          const todos =
+            (summaryValues?.todos as any[] | undefined) ?? (ses ? deriveTodos(ses) : [])
           const todosCount = {
             total: todos.length,
             completed: todos.filter(t => t.status === 'completed').length,
@@ -430,13 +431,18 @@ export class WebServer extends Service {
         return
       }
 
+      const projectionRegistry = this.ctx.get('sessionProjections') as SessionProjectionRegistry | undefined
+      const projections = projectionRegistry ? projectionRegistry.snapshot(session) : undefined
+
       const planMode = this.ctx.get('planMode') as PlanModeController | undefined
-      const plan = planMode ? planMode.getState(session) : { active: false, pending: false }
-      const todos = deriveTodos(session)
+      const plan =
+        (projections?.values.plan as { active: boolean; pending: boolean } | undefined) ??
+        (planMode ? planMode.getState(session) : { active: false, pending: false })
+      const todos = (projections?.values.todos as any[] | undefined) ?? deriveTodos(session)
       const approvalService = this.ctx.get('approval') as ApprovalService | undefined
-      const approvalPolicy: ApprovalPolicy = approvalService
-        ? approvalService.effectivePolicy(session)
-        : 'ask'
+      const approvalPolicy: ApprovalPolicy =
+        (projections?.values.approvalPolicy as ApprovalPolicy | undefined) ??
+        (approvalService ? approvalService.effectivePolicy(session) : 'ask')
       const pendingApproval =
         Array.from(this.pendingApprovals.values()).find((p) => p.info.sessionId === session.id)?.info ?? null
       const pendingQuestion =
@@ -447,7 +453,8 @@ export class WebServer extends Service {
         JSON.stringify({
           sessionId: session.id,
           events: session.events,
-          inbox: session.inbox,
+          inbox: projections?.values.inbox ?? session.inbox,
+          projections: projections ?? { asOfSeq: session.seq - 1, values: {} },
           plan,
           todos,
           approvalPolicy,
@@ -472,6 +479,34 @@ export class WebServer extends Service {
       return
     }
 
+    // GET /api/sessions/:id/projections - Read consistent SessionProjection snapshot
+    const projMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/projections$/)
+    if (projMatch && method === 'GET') {
+      const sessionId = projMatch[1]!
+      let session = this.ctx.sessions.get(sessionId)
+      if (!session) {
+        const persistence = this.ctx.get('sessionPersistence') as SessionPersistenceService | undefined
+        if (persistence) {
+          const loaded = await persistence.load(sessionId)
+          if (loaded) {
+            session = this.ctx.sessions.create(sessionId, loaded.events, loaded.header)
+          }
+        }
+      }
+      if (!session) {
+        res.writeHead(404, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: `Session "${sessionId}" not found` }))
+        return
+      }
+      const projectionRegistry = this.ctx.get('sessionProjections') as SessionProjectionRegistry | undefined
+      const snapshot = projectionRegistry
+        ? projectionRegistry.snapshot(session)
+        : { asOfSeq: session.seq - 1, values: { inbox: session.inbox, todos: deriveTodos(session) } }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(snapshot))
+      return
+    }
+
     // GET /api/sessions/:id/events - SSE Stream
     const eventsMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/events$/)
     if (eventsMatch && method === 'GET') {
@@ -489,8 +524,18 @@ export class WebServer extends Service {
         }
       })
 
+      const projectionRegistry = this.ctx.get('sessionProjections') as SessionProjectionRegistry | undefined
+      const disposeProjection = projectionRegistry?.onEventChanged((ses, changes, seq) => {
+        if (ses.id === sessionId) {
+          res.write(
+            `data: ${JSON.stringify({ type: 'session/projection', seq, data: { asOfSeq: seq, changes } })}\n\n`,
+          )
+        }
+      })
+
       req.on('close', () => {
         dispose()
+        disposeProjection?.()
       })
       return
     }

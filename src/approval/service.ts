@@ -1,5 +1,10 @@
 import { Context, Service } from 'cordis'
 import type { Session } from '../session/index.js'
+import type {
+  ProjectionDefinition,
+  ProjectionHandle,
+  SessionProjectionRegistry,
+} from '../session-projection/index.js'
 import {
   APPROVAL_OUTCOMES,
   type ApprovalConfig,
@@ -8,6 +13,36 @@ import {
   type ApprovalRequest,
   type ApprovalRequestEvent,
 } from './types.js'
+
+declare module '../session-projection/types.js' {
+  interface SessionProjectionMap {
+    approvalPolicy: ApprovalPolicy
+  }
+}
+
+export interface ApprovalPolicyState {
+  readonly override?: ApprovalPolicy
+}
+
+export function createApprovalPolicyProjection(
+  defaultPolicy: ApprovalPolicy,
+): ProjectionDefinition<'approvalPolicy', ApprovalPolicyState> {
+  return {
+    key: 'approvalPolicy',
+    stateVersion: 1,
+    init: () => ({}),
+    apply(state, event) {
+      if (event.type !== 'approval/policy') return state
+      const policy = (event.data as { policy: ApprovalPolicy }).policy
+      if (state.override === policy) return state
+      return { override: policy }
+    },
+    wire: {
+      view: (state) => state.override ?? defaultPolicy,
+      summary: true,
+    },
+  }
+}
 
 declare module 'cordis' {
   interface Context {
@@ -40,17 +75,30 @@ export class ApprovalService extends Service {
   static inject = ['sessions']
 
   private readonly defaultPolicy: ApprovalPolicy
+  private policyHandle?: ProjectionHandle<ApprovalPolicyState>
   private seqCounter = 0
 
   constructor(ctx: Context, config: ApprovalConfig = {}) {
     super(ctx, 'approval')
     this.defaultPolicy = config.defaultPolicy ?? 'ask'
+
+    const bind = (registry: SessionProjectionRegistry) => {
+      if (!this.policyHandle) {
+        this.policyHandle = registry.register(createApprovalPolicyProjection(this.defaultPolicy))
+      }
+    }
+    const existing = this.ctx.get('sessionProjections') as SessionProjectionRegistry | undefined
+    if (existing) bind(existing)
+    this.ctx.inject(['sessionProjections'], (subCtx) => bind(subCtx.sessionProjections))
   }
 
   /**
    * 读取会话显式覆盖的策略（不含默认值）
    */
   overrideOf(session: Session): ApprovalPolicy | undefined {
+    if (this.policyHandle) {
+      return this.policyHandle.stateOf(session).override
+    }
     const events = session.events
     for (let i = events.length - 1; i >= 0; i--) {
       if (events[i].type === 'approval/policy') {

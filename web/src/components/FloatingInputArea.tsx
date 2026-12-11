@@ -23,6 +23,7 @@ export const FloatingInputArea: React.FC = () => {
     setApprovalPolicy,
     skills,
     refreshSkills,
+    inboxState,
   } = useSession()
   const [text, setText] = useState('')
   const [showModelDropdown, setShowModelDropdown] = useState(false)
@@ -72,7 +73,7 @@ export const FloatingInputArea: React.FC = () => {
 
   const handleSubmit = () => {
     const trimmed = text.trim()
-    if (!trimmed || isRunning) return
+    if (!trimmed) return
     setText('')
     sendPrompt(trimmed, selectedModel)
   }
@@ -116,8 +117,55 @@ export const FloatingInputArea: React.FC = () => {
     }
   }
 
+  const totalQueued = (inboxState?.['next-turn']?.length || 0) + (inboxState?.['next-step']?.length || 0)
+
   return (
     <div className="shrink-0 p-4 max-w-3xl w-full mx-auto select-none">
+      {/* Persistent Inbox QueueDock (next-turn / next-step) */}
+      {totalQueued > 0 && (
+        <div className="mb-2 px-3 py-2 rounded-xl bg-cyan-50/90 border border-cyan-200/80 text-xs flex flex-col gap-1.5 shadow-sm">
+          <div className="flex items-center justify-between text-[11px] font-medium text-cyan-800">
+            <span className="flex items-center gap-1.5">
+              <i className="fa-solid fa-inbox text-cyan-600"></i>
+              <span>持久化收件箱队列 (Inbox Queue)</span>
+            </span>
+            <span className="font-mono text-[10px] text-cyan-600">
+              next-turn: {inboxState['next-turn'].length} · next-step: {inboxState['next-step'].length}
+            </span>
+          </div>
+          <div className="flex flex-col gap-1 max-h-24 overflow-y-auto">
+            {inboxState['next-step'].map((item) => {
+              const preview = item.content?.map((b) => b.text || '').join(' ').trim() || '(next-step)'
+              return (
+                <div
+                  key={item.id}
+                  className="flex items-center gap-2 bg-white/80 rounded-md px-2 py-1 border border-cyan-100 text-[11px] text-slate-700"
+                >
+                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 font-mono text-[9px] shrink-0">
+                    next-step
+                  </span>
+                  <span className="truncate flex-1">{preview}</span>
+                </div>
+              )
+            })}
+            {inboxState['next-turn'].map((item) => {
+              const preview = item.content?.map((b) => b.text || '').join(' ').trim() || '(queued prompt)'
+              return (
+                <div
+                  key={item.id}
+                  className="flex items-center gap-2 bg-white/80 rounded-md px-2 py-1 border border-cyan-100 text-[11px] text-slate-700"
+                >
+                  <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 font-mono text-[9px] shrink-0">
+                    next-turn
+                  </span>
+                  <span className="truncate flex-1">{preview}</span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Floating Input Card */}
       <div className="floating-input-card p-3 flex flex-col space-y-2 bg-white">
         <textarea
@@ -354,10 +402,11 @@ export const FloatingInputArea: React.FC = () => {
 
             <button
               onClick={handleSubmit}
-              disabled={!text.trim() || isRunning}
+              disabled={!text.trim()}
+              title={isRunning ? '加入 next-turn 排队发送' : '发送消息'}
               className="w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center transition shadow-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              <i className="fa-solid fa-arrow-up text-xs"></i>
+              <i className={isRunning ? 'fa-solid fa-layer-group text-[11px]' : 'fa-solid fa-arrow-up text-xs'}></i>
             </button>
           </div>
         </div>

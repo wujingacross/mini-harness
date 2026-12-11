@@ -1,6 +1,32 @@
 import type { Context } from 'cordis'
 import type { Agent, Inbox } from '../agent/index.js'
-import type { InboxMessage, InboxState, InboxTarget, Session, SessionEventMap } from '../session/index.js'
+import {
+  foldInboxEvent,
+  initInboxState,
+  type InboxMessage,
+  type InboxState,
+  type InboxTarget,
+  type Session,
+  type SessionEventMap,
+} from '../session/index.js'
+import type { ProjectionDefinition, ProjectionHandle } from '../session-projection/index.js'
+
+declare module '../session-projection/types.js' {
+  interface SessionProjectionMap {
+    inbox: InboxState
+  }
+}
+
+export const inboxProjectionDefinition: ProjectionDefinition<'inbox', InboxState> = {
+  key: 'inbox',
+  stateVersion: 1,
+  init: () => initInboxState(),
+  apply: (state, event) => foldInboxEvent(state, event),
+  wire: {
+    view: (state) => state,
+    summary: true,
+  },
+}
 
 /**
  * ReactLoopInbox — 归属于智能体驱动器的持久化双队列 Inbox 门面
@@ -14,10 +40,11 @@ export class ReactLoopInbox implements Inbox {
     private readonly ctx: Context,
     private readonly agent: Agent,
     private readonly session: Session,
+    private readonly readProjectedState?: (session: Session) => InboxState,
   ) {}
 
   private readState(): InboxState {
-    return this.session.inbox
+    return this.readProjectedState ? this.readProjectedState(this.session) : this.session.inbox
   }
 
   get nextTurn(): readonly InboxMessage[] {

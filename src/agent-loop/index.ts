@@ -3,6 +3,7 @@ import type { Agent, AgentOptions, AgentStatus, CancelOptions } from '../agent/i
 import type {
   InboxMessage,
   InboxMessageSource,
+  InboxState,
   InboxTarget,
   Session,
   TurnEndReason,
@@ -14,7 +15,14 @@ import { renderPrompt } from '../system-prompt/index.js'
 import type { SessionPersistence } from '../session-persistence/index.js'
 import type { CompactionEngine } from '../compaction/index.js'
 import type { PlanModeController } from '../plan/index.js'
-import { ReactLoopInbox } from './inbox.js'
+import {
+  messagesProjectionDefinition,
+  selectProjectedMessages,
+  type MessagesProjectionState,
+  type ProjectionHandle,
+  type SessionProjectionRegistry,
+} from '../session-projection/index.js'
+import { inboxProjectionDefinition, ReactLoopInbox } from './inbox.js'
 
 export * from './inbox.js'
 
@@ -79,11 +87,13 @@ export class ReactLoopAgent implements Agent {
     id: string,
     session: Session,
     options: AgentOptions = {},
+    private readonly readInbox?: (session: Session) => InboxState,
+    private readonly readMessages?: (session: Session) => MessagesProjectionState,
   ) {
     this.id = id
     this.session = session
     this.options = options
-    this.inbox = new ReactLoopInbox(ctx, this, session)
+    this.inbox = new ReactLoopInbox(ctx, this, session, readInbox)
 
     // 计算已有历史日志中的最大 turn
     for (const e of session.events) {
@@ -430,8 +440,10 @@ export class ReactLoopAgent implements Agent {
       const assembly = await this.ctx.systemPrompt.assemble(this.session)
       const systemText = [renderPrompt(assembly, this.session), this.options.systemPrompt].filter(Boolean).join('\n\n')
 
-      // 2. 从事件流派生当前消息历史 (deriveMessages 纯函数投影)
-      const messages = this.session.deriveMessages()
+      // 2. 从事件流或增量消息投影派生当前消息历史
+      const messages = this.readMessages
+        ? selectProjectedMessages(this.readMessages(this.session))
+        : this.session.deriveMessages()
 
       // 3. 调用大模型流式生成
       const assembler = new BlockAssembler()
@@ -573,13 +585,52 @@ export class ReactLoopAgent implements Agent {
 export class AgentLoop extends Service {
   static inject = ['llm', 'sessions', 'systemPrompt', 'tools', 'agents']
 
+  private inboxHandle?: ProjectionHandle<InboxState>
+  private messagesHandle?: ProjectionHandle<MessagesProjectionState>
+
   constructor(ctx: Context) {
     super(ctx, 'agentLoop')
+    const bind = (registry: SessionProjectionRegistry) => {
+      if (!this.inboxHandle) {
+        this.inboxHandle = registry.register(inboxProjectionDefinition)
+      }
+      if (!this.messagesHandle) {
+        this.messagesHandle = registry.register(messagesProjectionDefinition)
+      }
+    }
+    const existing = this.ctx.get('sessionProjections') as SessionProjectionRegistry | undefined
+    if (existing) {
+      bind(existing)
+    }
+    this.ctx.inject(['sessionProjections'], (subCtx) => {
+      bind(subCtx.sessionProjections)
+    })
+  }
+
+  private readonly readInboxState = (session: Session): InboxState =>
+    this.inboxHandle ? this.inboxHandle.stateOf(session) : session.inbox
+
+  private readonly readMessagesState = (session: Session): MessagesProjectionState => {
+    if (this.messagesHandle) {
+      return this.messagesHandle.stateOf(session)
+    }
+    let state = messagesProjectionDefinition.init(session.header)
+    for (const evt of session.events) {
+      state = messagesProjectionDefinition.apply(state, evt)
+    }
+    return state
   }
 
   createAgent(id: string, options: AgentOptions = {}): Agent {
     const session = this.ctx.sessions.get(id) || this.ctx.sessions.create(id)
-    const agent = new ReactLoopAgent(this.ctx, id, session, options)
+    const agent = new ReactLoopAgent(
+      this.ctx,
+      id,
+      session,
+      options,
+      this.readInboxState,
+      this.readMessagesState,
+    )
     this.ctx.agents.register(agent)
     return agent
   }
@@ -596,7 +647,14 @@ export class AgentLoop extends Service {
     const { header, events } = await persistence.load(sessionId)
     const session = this.ctx.sessions.create(header.id, events, header)
     const targetAgentId = agentId || `resumed-${sessionId}`
-    const agent = new ReactLoopAgent(this.ctx, targetAgentId, session, options)
+    const agent = new ReactLoopAgent(
+      this.ctx,
+      targetAgentId,
+      session,
+      options,
+      this.readInboxState,
+      this.readMessagesState,
+    )
     this.ctx.agents.register(agent)
     return agent
   }

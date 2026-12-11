@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/wujingacross/mini-harness"><img src="https://img.shields.io/badge/GitHub-mini--harness-blue?logo=github" alt="GitHub"></a>
-  <a href="https://github.com/wujingacross/mini-harness/releases"><img src="https://img.shields.io/badge/Release-v1.7.0-green" alt="Release"></a>
+  <a href="https://github.com/wujingacross/mini-harness/releases"><img src="https://img.shields.io/badge/Release-v1.8.0-green" alt="Release"></a>
   <a href="https://github.com/wujingacross/mini-harness/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow" alt="License"></a>
   <a href="https://api.deepseek.com"><img src="https://img.shields.io/badge/LLM-DeepSeek--V3%20%7C%20DeepSeek--R1-4D6BFE" alt="DeepSeek"></a>
   <a href="https://zed.dev"><img src="https://img.shields.io/badge/Protocol-ACP%20(Zed%20Editor)-orange" alt="ACP"></a>
@@ -27,6 +27,7 @@ Mini Harness 将官方 Monorepo 中庞杂的 `@deepseek-ai/dsh-*` 多包体系�
 | :--- | :--- | :--- |
 | `@deepseek-ai/dsh-agent-loop` | [`src/agent-loop/`](src/agent-loop/) | ReAct Loop 核心状态机（Turn ➔ Step ➔ Tool 驱动循环） |
 | `@deepseek-ai/dsh-session` | [`src/session/`](src/session/) | 事件溯源会话系统、`deriveMessages` 投影与崩溃恢复 |
+| `@deepseek-ai/dsh-session-projection` | [`src/session-projection/`](src/session-projection/) | 增量状态投影 Capability Seam、Watermark Cell、Checkpoints 与 SSE 增量推送 |
 | `@deepseek-ai/dsh-session-persistence` | [`src/session-persistence/`](src/session-persistence/) | Write-Behind 缓冲池与 JSONL / SQLite 双持久化后端 |
 | `@deepseek-ai/dsh-compaction` | [`src/compaction/`](src/compaction/) | 上下文压缩能力 Seam、Tool 配对保护、三段式事务锁与 `/compact` 指令 |
 | `@deepseek-ai/dsh-plan-mode` | [`src/plan/`](src/plan/) | 规划模式状态机、`plan:policy` 提示词约束、`/plan` 指令与 `exit_plan_mode` 审查流 |
@@ -214,6 +215,7 @@ pnpm run demo:web
 - [x] **Milestone 10 (v1.5.0)**: 人机协同问答与敏感操作权限审批（拆分 `ctx.approval` fail-closed 高危拦截与 `ctx.userQuestions` + `ask_user_question`，并补齐 M9 Web 端 `PlanReviewPanel` 审查闭环）
 - [x] **Milestone 11 (v1.6.0)**: 动态技能系统与渐进式扩展加载（`.dsh/skills` / `.agents/skills` 优先级发现、`skill` 加载工具、`modelInvocable` / `userInvocable` 双策略、`/skill-name` 手势与 Web 技能菜单）
 - [x] **Milestone 12 (v1.7.0)**: 多智能体协同委派架构（同进程 `spawn` / `fork` 激活树、非阻塞 `subagent` / `subagent_fork`、`send_message` / `list_agents` / `wait_agent` / `interrupt_agent` 与 Web 会话树可视化）
+- [x] **Milestone 13 (v1.8.0)**: 会话增量状态投影 Capability Seam（`ctx.sessionProjections`、`messages` / `inbox` / `plan` / `todos` / `approvalPolicy` / `subagentCatalog` 增量折叠、`checkpoint/restore`、SSE `session/projection` 推送与 Web `QueueDock`）
 
 ---
 
@@ -232,6 +234,7 @@ pnpm run demo:web
 * 📖 [Milestone 10 人机协同问答与敏感操作权限审批指南](docs/10-milestone10-approval-and-interaction-guide.md)
 * 📖 [Milestone 11 动态技能系统与渐进式扩展加载指南](docs/11-milestone11-skill-system-guide.md)
 * 📖 [Milestone 12 同进程多智能体树状协同实战指南](docs/12-milestone12-subagent-tree-guide.md)
+* 📖 [Milestone 13 会话增量状态投影 (SessionProjection) 实战指南](docs/13-milestone13-session-projection-guide.md)
 * 🧭 [Mini Harness 核心架构演进路线图 (Milestones 10 ~ 13+)](docs/architecture-roadmap.md)
 
 ---

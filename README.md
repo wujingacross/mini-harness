@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/wujingacross/mini-harness"><img src="https://img.shields.io/badge/GitHub-mini--harness-blue?logo=github" alt="GitHub"></a>
-  <a href="https://github.com/wujingacross/mini-harness/releases"><img src="https://img.shields.io/badge/Release-v1.7.0-green" alt="Release"></a>
+  <a href="https://github.com/wujingacross/mini-harness/releases"><img src="https://img.shields.io/badge/Release-v1.8.0-green" alt="Release"></a>
   <a href="https://github.com/wujingacross/mini-harness/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow" alt="License"></a>
   <a href="https://api.deepseek.com"><img src="https://img.shields.io/badge/LLM-DeepSeek--V3%20%7C%20DeepSeek--R1-4D6BFE" alt="DeepSeek"></a>
   <a href="https://zed.dev"><img src="https://img.shields.io/badge/Protocol-ACP%20(Zed%20Editor)-orange" alt="ACP"></a>
@@ -25,6 +25,7 @@ Mini Harness maps the multi-package complexity of official `@deepseek-ai/dsh-*` 
 | :--- | :--- | :--- |
 | `@deepseek-ai/dsh-agent-loop` | [`src/agent-loop/`](src/agent-loop/) | ReAct Loop state machine (Turn ➔ Step ➔ Tool execution) |
 | `@deepseek-ai/dsh-session` | [`src/session/`](src/session/) | Event-sourced session store, `deriveMessages` projection & repair |
+| `@deepseek-ai/dsh-session-projection` | [`src/session-projection/`](src/session-projection/) | Incremental state projection Capability Seam, watermark cells, checkpoints & live SSE pushes |
 | `@deepseek-ai/dsh-session-persistence` | [`src/session-persistence/`](src/session-persistence/) | Write-Behind buffer with JSONL / SQLite backends |
 | `@deepseek-ai/dsh-compaction` | [`src/compaction/`](src/compaction/) | Context compaction seam, tool-pairing balance, transaction locks & `/compact` command |
 | `@deepseek-ai/dsh-plan-mode` | [`src/plan/`](src/plan/) | Plan mode state machine, `plan:policy` prompt guidance, `/plan` commands & `exit_plan_mode` review |
@@ -206,6 +207,7 @@ pnpm run demo:web
 - [x] **Milestone 10 (v1.5.0)**: Human-in-the-Loop Interaction & Sensitive Tool Approval (`ctx.approval` fail-closed guard, `ctx.userQuestions` + `ask_user_question`, unified Web `PlanReviewPanel` & approval policy switcher)
 - [x] **Milestone 11 (v1.6.0)**: Dynamic Skill System & Progressive Loading (`.dsh/skills` / `.agents/skills` priority discovery, `skill` tool, `modelInvocable` / `userInvocable` policy, `/skill-name` gesture & Web skills menu)
 - [x] **Milestone 12 (v1.7.0)**: Subagent & Multi-Agent Task Delegation (In-process `spawn` / `fork` activation tree, non-blocking `subagent` / `subagent_fork`, `send_message` / `list_agents` / `wait_agent` / `interrupt_agent` & Web session tree)
+- [x] **Milestone 13 (v1.8.0)**: Incremental Session Projection Capability Seam (`ctx.sessionProjections`, incremental `messages` / `inbox` / `plan` / `todos` / `approvalPolicy` / `subagentCatalog`, checkpoints, SSE `session/projection` pushes & Web `QueueDock`)
 
 ---
 
@@ -223,6 +225,7 @@ pnpm run demo:web
 * 📖 [Milestone 10 Human-in-the-Loop Approval & User Questions Guide](docs/10-milestone10-approval-and-interaction-guide.md)
 * 📖 [Milestone 11 Dynamic Skill System & Progressive Loading Guide](docs/11-milestone11-skill-system-guide.md)
 * 📖 [Milestone 12 In-Process Subagent Tree & Control Guide](docs/12-milestone12-subagent-tree-guide.md)
+* 📖 [Milestone 13 Incremental Session Projection Seam Guide](docs/13-milestone13-session-projection-guide.md)
 * 🧭 [Architecture Evolution Roadmap (Milestones 10 ~ 13+)](docs/architecture-roadmap.md)
 
 ---

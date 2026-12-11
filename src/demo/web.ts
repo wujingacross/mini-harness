@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { Context } from 'cordis'
 import SessionStore from '../session/index.js'
+import SessionProjectionRegistry from '../session-projection/index.js'
 import SystemPrompt from '../system-prompt/index.js'
 import ToolRegistry from '../tools/index.js'
 import LlmService from '../llm/index.js'
@@ -57,6 +58,7 @@ async function main() {
 
   // 2. 加载核心能力插件
   await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRegistry)
   await ctx.plugin(LlmService)

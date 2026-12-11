@@ -2,6 +2,11 @@ import { Context, Service } from 'cordis'
 import type { Agent, AgentOptions } from '../agent/index.js'
 import { createInboxMessage, ReactLoopAgent } from '../agent-loop/index.js'
 import type { Session, SessionEvent } from '../session/index.js'
+import type {
+  ProjectionDefinition,
+  ProjectionHandle,
+  SessionProjectionRegistry,
+} from '../session-projection/index.js'
 import type { ContentBlock } from '../types/blocks.js'
 import {
   CHILD_NAME_REGEX,
@@ -76,14 +81,42 @@ export class ForkInProcessProvider implements SubagentProvider {
   }
 }
 
-interface CatalogRow {
+export interface CatalogRow {
   childId: string
   name: string
   label: string
   provider: 'spawn' | 'fork'
 }
 
-function readCatalogRows(session: Session): CatalogRow[] {
+declare module '../session-projection/types.js' {
+  interface SessionProjectionMap {
+    subagentCatalog: readonly CatalogRow[]
+  }
+}
+
+export const subagentCatalogProjectionDefinition: ProjectionDefinition<'subagentCatalog', readonly CatalogRow[]> = {
+  key: 'subagentCatalog',
+  stateVersion: 1,
+  init: () => [],
+  apply(state, event) {
+    if (event.type !== 'subagent/catalog') return state
+    return [
+      ...state,
+      {
+        childId: event.data.childId,
+        name: event.data.name,
+        label: event.data.label,
+        provider: event.data.provider,
+      },
+    ]
+  },
+  wire: {
+    view: (state) => state,
+    summary: true,
+  },
+}
+
+function scanCatalogRows(session: Session): CatalogRow[] {
   const rows: CatalogRow[] = []
   for (const evt of session.events) {
     if (evt.type === 'subagent/catalog') {
@@ -172,12 +205,26 @@ export class SubagentRuntime extends Service {
   private readonly activations = new Map<string, SubagentActivation>()
   private readonly defaultMaxDepth: number
   private readonly defaultAgentOptions?: AgentOptions
+  private catalogHandle?: ProjectionHandle<readonly CatalogRow[]>
   private messageCounter = 0
 
   constructor(ctx: Context, config: SubagentConfig = {}) {
     super(ctx, 'subagents')
     this.defaultMaxDepth = config.maxDepth ?? 2
     this.defaultAgentOptions = config.defaultAgentOptions
+
+    const bind = (registry: SessionProjectionRegistry) => {
+      if (!this.catalogHandle) {
+        this.catalogHandle = registry.register(subagentCatalogProjectionDefinition)
+      }
+    }
+    const existing = this.ctx.get('sessionProjections') as SessionProjectionRegistry | undefined
+    if (existing) bind(existing)
+    this.ctx.inject(['sessionProjections'], (subCtx) => bind(subCtx.sessionProjections))
+  }
+
+  private readCatalog(session: Session): readonly CatalogRow[] {
+    return this.catalogHandle ? this.catalogHandle.stateOf(session) : scanCatalogRows(session)
   }
 
   registerProvider(provider: SubagentProvider): () => void {
@@ -278,7 +325,7 @@ export class SubagentRuntime extends Service {
     const visited = new Set<string>([rootSessionId])
 
     const walk = (parentSession: Session, prefix: string, depth: number) => {
-      for (const row of readCatalogRows(parentSession)) {
+      for (const row of this.readCatalog(parentSession)) {
         if (visited.has(row.childId)) continue
         visited.add(row.childId)
 
@@ -352,7 +399,7 @@ export class SubagentRuntime extends Service {
   }
 
   private allocateChildName(parentSession: Session, requestedName?: string): string {
-    const existing = new Set(readCatalogRows(parentSession).map((r) => r.name))
+    const existing = new Set(this.readCatalog(parentSession).map((r) => r.name))
     if (requestedName !== undefined) {
       const trimmed = requestedName.trim()
       if (trimmed === ROOT_AGENT_NAME || !CHILD_NAME_REGEX.test(trimmed)) {

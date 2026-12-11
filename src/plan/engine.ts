@@ -1,7 +1,34 @@
 import { Context, Service } from 'cordis'
 import type { Session } from '../session/index.js'
 import { UserQuestionError, type UserQuestionService } from '../interaction/index.js'
+import type {
+  ProjectionDefinition,
+  ProjectionHandle,
+  SessionProjectionRegistry,
+} from '../session-projection/index.js'
 import type { PlanModeConfig, PlanApprovalDecision, PlanApprovalHandler, PlanState } from './types.js'
+
+declare module '../session-projection/types.js' {
+  interface SessionProjectionMap {
+    plan: PlanState
+  }
+}
+
+export const planProjectionDefinition: ProjectionDefinition<'plan', PlanState> = {
+  key: 'plan',
+  stateVersion: 1,
+  init: () => ({ active: false, pending: false }),
+  apply(state, event) {
+    if (event.type !== 'plan/mode') return state
+    const active = Boolean(event.data.active)
+    if (state.active === active && !state.pending) return state
+    return { active, pending: false }
+  },
+  wire: {
+    view: (state) => state,
+    summary: true,
+  },
+}
 
 const PLAN_REVIEW_ID = 'plan-review'
 const PLAN_APPROVE_LABEL = 'Approve'
@@ -29,6 +56,7 @@ export class PlanModeController extends Service {
   private config: PlanModeConfig
   private pendingIntents = new WeakMap<Session, { active: boolean; reason?: 'user_command' | 'plan_approved' | 'plan_off' }>()
   private approvalHandler?: PlanApprovalHandler
+  private planProjectionHandle?: ProjectionHandle<PlanState>
 
   constructor(ctx: Context, config: PlanModeConfig = {}) {
     super(ctx, 'planMode')
@@ -36,6 +64,15 @@ export class PlanModeController extends Service {
       section: config.section || DEFAULT_PLAN_SECTION,
       autoApprove: config.autoApprove ?? true,
     }
+
+    const bindProjection = (registry: SessionProjectionRegistry) => {
+      if (!this.planProjectionHandle) {
+        this.planProjectionHandle = registry.register(planProjectionDefinition)
+      }
+    }
+    const existing = this.ctx.get('sessionProjections') as SessionProjectionRegistry | undefined
+    if (existing) bindProjection(existing)
+    this.ctx.inject(['sessionProjections'], (subCtx) => bindProjection(subCtx.sessionProjections))
 
     // 动态向系统提示词注册 plan:policy 小节
     this.ctx.systemPrompt.section({
@@ -83,9 +120,12 @@ export class PlanModeController extends Service {
   }
 
   /**
-   * 获取会话已持久化记录的 Plan 模式状态
+   * 获取会话已持久化记录的 Plan 模式状态（接入 SessionProjection 后实现 O(1) 增量读取）
    */
   getLoggedActive(session: Session): boolean {
+    if (this.planProjectionHandle) {
+      return this.planProjectionHandle.stateOf(session).active
+    }
     const events = session.events
     for (let i = events.length - 1; i >= 0; i--) {
       if (events[i].type === 'plan/mode') {

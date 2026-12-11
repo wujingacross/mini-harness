@@ -1,6 +1,27 @@
 import type { ToolDefinition, ToolExecution } from '../tools/index.js'
 import type { Session } from '../session/index.js'
+import type { ProjectionDefinition } from '../session-projection/index.js'
 import type { TodoConfig, TodoItem } from './types.js'
+
+declare module '../session-projection/types.js' {
+  interface SessionProjectionMap {
+    todos: readonly TodoItem[]
+  }
+}
+
+export const todoProjectionDefinition: ProjectionDefinition<'todos', readonly TodoItem[]> = {
+  key: 'todos',
+  stateVersion: 1,
+  init: () => [],
+  apply(state, event) {
+    if (event.type !== 'todo/write') return state
+    return (event.data as { todos?: TodoItem[] }).todos || []
+  },
+  wire: {
+    view: (state) => state,
+    summary: true,
+  },
+}
 
 export const VALID_STATUSES = ['pending', 'in_progress', 'completed'] as const
 

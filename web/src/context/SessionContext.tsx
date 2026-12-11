@@ -85,6 +85,18 @@ export interface UserQuestionAnswerItem {
   custom?: string
 }
 
+export interface InboxMessageView {
+  id: string
+  content: Array<{ type: string; text?: string }>
+  source: { kind: string; senderName?: string; name?: string }
+  createdAt?: number
+}
+
+export interface InboxViewState {
+  'next-turn': InboxMessageView[]
+  'next-step': InboxMessageView[]
+}
+
 export interface SkillSummaryItem {
   name: string
   description: string
@@ -106,6 +118,7 @@ interface SessionContextType {
   telemetry: TelemetryStats
   planState: PlanState
   todos: TodoItem[]
+  inboxState: InboxViewState
   approvalPolicy: ApprovalPolicy
   pendingApproval: PendingApprovalState | null
   pendingQuestion: PendingQuestionState | null
@@ -139,6 +152,10 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [isRunning, setIsRunning] = useState(false)
   const [turnCount, setTurnCount] = useState(0)
   const [stepCount, setStepCount] = useState(0)
+  const [projectedPlanState, setProjectedPlanState] = useState<PlanState | null>(null)
+  const [projectedTodos, setProjectedTodos] = useState<TodoItem[] | null>(null)
+  const [projectedApprovalPolicy, setProjectedApprovalPolicy] = useState<ApprovalPolicy | null>(null)
+  const [inboxState, setInboxState] = useState<InboxViewState>({ 'next-turn': [], 'next-step': [] })
   const [skills, setSkills] = useState<SkillSummaryItem[]>([])
   const [activeTab, setActiveTab] = useState<'chat' | 'trajectory'>('chat')
   const [selectedModel, setSelectedModelState] = useState<string>(() => {
@@ -197,6 +214,33 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         const event = JSON.parse(msg.data)
 
+        // 处理服务端推送的 SessionProjection 增量变更帧（避免前端重复扫日志）
+        if (event.type === 'session/projection' && Array.isArray(event.data?.changes)) {
+          let shouldRefreshList = false
+          for (const item of event.data.changes as Array<{ key: string; val: any }>) {
+            if (item.key === 'plan') {
+              setProjectedPlanState(item.val)
+              shouldRefreshList = true
+            } else if (item.key === 'todos') {
+              setProjectedTodos(Array.isArray(item.val) ? item.val : [])
+              shouldRefreshList = true
+            } else if (item.key === 'approvalPolicy') {
+              setProjectedApprovalPolicy(item.val === 'never' ? 'never' : 'ask')
+            } else if (item.key === 'inbox' && item.val) {
+              setInboxState({
+                'next-turn': Array.isArray(item.val['next-turn']) ? item.val['next-turn'] : [],
+                'next-step': Array.isArray(item.val['next-step']) ? item.val['next-step'] : [],
+              })
+            } else if (item.key === 'subagentCatalog') {
+              shouldRefreshList = true
+            }
+          }
+          if (shouldRefreshList) {
+            void loadSessions()
+          }
+          return
+        }
+
         if (event.type === 'user/message') {
           // Avoid duplicate user message if already optimistically added
           setEvents((prev) => {
@@ -251,12 +295,28 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setCurrentSessionId(sessionId)
     setTurnCount(0)
     setStepCount(0)
+    setProjectedPlanState(null)
+    setProjectedTodos(null)
+    setProjectedApprovalPolicy(null)
+    setInboxState({ 'next-turn': [], 'next-step': [] })
 
     try {
       const res = await fetch(`/api/sessions/${sessionId}`)
       if (res.ok) {
         const data = await res.json()
         setEvents(data.events || [])
+        if (data.plan) setProjectedPlanState(data.plan)
+        if (Array.isArray(data.todos)) setProjectedTodos(data.todos)
+        if (data.approvalPolicy) {
+          setProjectedApprovalPolicy(data.approvalPolicy === 'never' ? 'never' : 'ask')
+        }
+        const snapInbox = data.projections?.values?.inbox ?? data.inbox
+        if (snapInbox) {
+          setInboxState({
+            'next-turn': Array.isArray(snapInbox['next-turn']) ? snapInbox['next-turn'] : [],
+            'next-step': Array.isArray(snapInbox['next-step']) ? snapInbox['next-step'] : [],
+          })
+        }
       }
     } catch (err) {
       console.error('Failed to fetch session events:', err)
@@ -354,8 +414,8 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const trimmedText = text.trim()
       const isPureControlCommand = trimmedText === '/plan' || trimmedText === '/plan off' || trimmedText === '/compact'
 
-      // 1. Optimistically append user message so it appears immediately in the main conversation area!
-      if (!isPureControlCommand) {
+      // 1. Optimistically append user message when idle (while running, messages wait in QueueDock until claimed)
+      if (!isPureControlCommand && !isRunning) {
         const displayPrompt = trimmedText.startsWith('/plan ')
           ? trimmedText.slice(6).trim()
           : text
@@ -409,7 +469,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setIsRunning(false)
       }
     },
-    [currentSessionId, connectSSE, loadSessions, selectedModel],
+    [currentSessionId, connectSSE, loadSessions, selectedModel, isRunning],
   )
 
   const cancel = useCallback(async () => {
@@ -435,31 +495,34 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [currentSessionId])
 
   const planState = useMemo<PlanState>(() => {
+    if (projectedPlanState) return projectedPlanState
     for (let i = events.length - 1; i >= 0; i--) {
       if (events[i].type === 'plan/mode') {
         return { active: Boolean(events[i].data?.active), pending: false }
       }
     }
     return { active: false, pending: false }
-  }, [events])
+  }, [events, projectedPlanState])
 
   const todos = useMemo<TodoItem[]>(() => {
+    if (projectedTodos) return projectedTodos
     for (let i = events.length - 1; i >= 0; i--) {
       if (events[i].type === 'todo/write') {
         return events[i].data?.todos || []
       }
     }
     return []
-  }, [events])
+  }, [events, projectedTodos])
 
   const approvalPolicy = useMemo<ApprovalPolicy>(() => {
+    if (projectedApprovalPolicy) return projectedApprovalPolicy
     for (let i = events.length - 1; i >= 0; i--) {
       if (events[i].type === 'approval/policy') {
         return events[i].data?.policy === 'never' ? 'never' : 'ask'
       }
     }
     return 'ask'
-  }, [events])
+  }, [events, projectedApprovalPolicy])
 
   const pendingApproval = useMemo<PendingApprovalState | null>(() => {
     const decided = new Set<string>()
@@ -635,6 +698,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         telemetry,
         planState,
         todos,
+        inboxState,
         approvalPolicy,
         pendingApproval,
         pendingQuestion,
