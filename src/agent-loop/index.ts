@@ -1,12 +1,22 @@
 import { Context, Service } from 'cordis'
-import type { Agent, AgentOptions, AgentStatus } from '../agent/index.js'
-import type { Session, TurnEndReason } from '../session/index.js'
-import type { ContentBlock, TextBlock, ToolCallBlock } from '../types/blocks.js'
+import type { Agent, AgentOptions, AgentStatus, CancelOptions } from '../agent/index.js'
+import type {
+  InboxMessage,
+  InboxMessageSource,
+  InboxTarget,
+  Session,
+  TurnEndReason,
+  TurnTrigger,
+} from '../session/index.js'
+import type { ContentBlock, ToolCallBlock } from '../types/blocks.js'
 import { BlockAssembler } from '../types/stream.js'
 import { renderPrompt } from '../system-prompt/index.js'
 import type { SessionPersistence } from '../session-persistence/index.js'
 import type { CompactionEngine } from '../compaction/index.js'
 import type { PlanModeController } from '../plan/index.js'
+import { ReactLoopInbox } from './inbox.js'
+
+export * from './inbox.js'
 
 declare module 'cordis' {
   interface Context {
@@ -14,16 +24,47 @@ declare module 'cordis' {
   }
 }
 
+let inboxMessageSeq = 0
+
+export function createInboxMessage(
+  content: ContentBlock[] | string,
+  source: InboxMessageSource = { kind: 'user' },
+  id?: string,
+): InboxMessage {
+  const blocks: ContentBlock[] =
+    typeof content === 'string' ? [{ type: 'text', text: content }] : content
+  return {
+    id: id ?? `msg_${Date.now()}_${++inboxMessageSeq}`,
+    content: blocks,
+    source,
+    createdAt: Date.now(),
+  }
+}
+
+function isInboxMessage(value: unknown): value is InboxMessage {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'id' in value &&
+    'content' in value &&
+    'source' in value
+  )
+}
+
 export class ReactLoopAgent implements Agent {
   readonly id: string
   readonly options: AgentOptions
   readonly session: Session
+  readonly inbox: ReactLoopInbox
   status: AgentStatus = 'idle'
 
-  private inbox: ContentBlock[][] = []
   private idleWaiters: (() => void)[] = []
   private turnCounter = 0
   private abortController?: AbortController
+  private wakeRequested = false
+  private inMaintenance = false
+  private kicking = false
 
   private get compaction(): CompactionEngine | undefined {
     return this.ctx.get('compaction') as CompactionEngine | undefined
@@ -42,6 +83,7 @@ export class ReactLoopAgent implements Agent {
     this.id = id
     this.session = session
     this.options = options
+    this.inbox = new ReactLoopInbox(ctx, this, session)
 
     // 计算已有历史日志中的最大 turn
     for (const e of session.events) {
@@ -51,78 +93,142 @@ export class ReactLoopAgent implements Agent {
     }
   }
 
-  send(content: ContentBlock[] | string): void {
-    const blocks: ContentBlock[] =
-      typeof content === 'string' ? [{ type: 'text', text: content }] : content
+  send(
+    input: ContentBlock[] | string | InboxMessage,
+    target: InboxTarget = 'next-turn',
+    wakeup = true,
+  ): void {
+    const defaultSource: InboxMessageSource =
+      target === 'next-step' ? { kind: 'steering', source: 'user' } : { kind: 'user' }
+    let msg: InboxMessage = isInboxMessage(input)
+      ? input
+      : createInboxMessage(input, defaultSource)
 
-    // 拦截 /compact 手动压缩命令
-    if (blocks.length === 1 && blocks[0].type === 'text' && blocks[0].text.trim() === '/compact') {
-      void this.executeManualCompaction()
+    // 处理内置斜杠控制指令（/compact, /plan, /plan off, /plan <instruction>）
+    if (
+      (msg.source.kind === 'user' || msg.source.kind === 'steering') &&
+      msg.content.length === 1 &&
+      msg.content[0]?.type === 'text'
+    ) {
+      const text = msg.content[0].text.trim()
+      if (text === '/compact') {
+        void this.executeManualCompaction()
+        return
+      }
+      if (text === '/plan off') {
+        const outcome = this.planMode?.set(this.session, false, 'plan_off')
+        if (this.planMode && target === 'next-turn' && this.status === 'idle') {
+          const notice =
+            outcome === 'committed'
+              ? 'Plan mode off.'
+              : 'Leaving plan mode (applies from the next step).'
+          this.session.append('context/message', {
+            content: [{ type: 'text', text: notice }],
+            source: 'system',
+          })
+          this.ctx.emit('session/event', this.session, this.session.events[this.session.events.length - 1])
+        }
+        return
+      }
+      if (text === '/plan') {
+        const outcome = this.planMode?.set(this.session, true, 'user_command')
+        if (this.planMode && target === 'next-turn' && this.status === 'idle') {
+          const notice =
+            outcome === 'committed'
+              ? 'Plan mode on. Use /plan off to leave.'
+              : 'Entering plan mode (applies from the next step). Use /plan off to leave.'
+          this.session.append('context/message', {
+            content: [{ type: 'text', text: notice }],
+            source: 'system',
+          })
+          this.ctx.emit('session/event', this.session, this.session.events[this.session.events.length - 1])
+        }
+        return
+      }
+      if (text.startsWith('/plan ')) {
+        this.planMode?.set(this.session, true, 'user_command')
+        const instruction = text.slice(6).trim()
+        if (!instruction) return
+        msg = {
+          ...msg,
+          content: [{ type: 'text', text: instruction }],
+        }
+      }
+    }
+
+    // 若当前活跃执行已中止，则唤醒消息不能加入即将退出的轮次，改投 'next-turn' 并锁存重放唤醒
+    const wakingAfterAbort =
+      wakeup && this.kicking && Boolean(this.abortController?.signal.aborted)
+    const resolvedTarget = wakingAfterAbort ? 'next-turn' : target
+
+    this.inbox.splice(resolvedTarget, Infinity, 0, [msg])
+    if (wakeup) {
+      this.wakeDriver(wakingAfterAbort)
+    }
+  }
+
+  followup(input: ContentBlock[] | string | InboxMessage): void {
+    this.send(input, 'next-turn', true)
+  }
+
+  steer(input: ContentBlock[] | string | InboxMessage): void {
+    this.send(input, 'next-step', true)
+  }
+
+  inject(input: ContentBlock[] | string | InboxMessage): void {
+    this.send(input, 'next-step', false)
+  }
+
+  cancel(reason?: string, options: CancelOptions = {}): void {
+    try {
+      if (!options.keepInbox) {
+        this.inbox.clear()
+      }
+    } finally {
+      if (!options.keepInbox) {
+        this.wakeRequested = false
+      }
+      if (this.abortController) {
+        this.abortController.abort(reason ?? 'cancelled')
+      }
+    }
+  }
+
+  whenIdle(): Promise<void> {
+    if (this.status === 'idle' && !this.kicking && !this.inMaintenance && !this.wakeRequested) {
+      return Promise.resolve()
+    }
+    return new Promise((resolve) => {
+      this.idleWaiters.push(resolve)
+    })
+  }
+
+  private notifyIdle(): void {
+    if (this.status !== 'idle' || this.kicking || this.inMaintenance || this.wakeRequested) return
+    const waiters = [...this.idleWaiters]
+    this.idleWaiters = []
+    for (const w of waiters) w()
+  }
+
+  private wakeDriver(wakeAfterAbort = false): void {
+    if (this.status === 'disposed') return
+    if (this.kicking || this.inMaintenance) {
+      if (this.inMaintenance || wakeAfterAbort) {
+        this.wakeRequested = true
+      }
       return
     }
-
-    // 拦截 /plan 相关控制命令
-    if (blocks.length === 1 && blocks[0].type === 'text') {
-      const text = blocks[0].text.trim()
-      if (text === '/plan off') {
-        const planMode = this.planMode
-        if (planMode) {
-          const outcome = planMode.set(this.session, false, 'plan_off')
-          const msg = outcome === 'committed'
-            ? 'Plan mode off.'
-            : 'Leaving plan mode (applies from the next step).'
-          this.session.append('context/message', {
-            content: [{ type: 'text', text: msg }],
-            source: 'system',
-          })
-          this.ctx.emit('session/event', this.session, this.session.events[this.session.events.length - 1])
-        }
-        return
-      }
-
-      if (text === '/plan') {
-        const planMode = this.planMode
-        if (planMode) {
-          const outcome = planMode.set(this.session, true, 'user_command')
-          const msg = outcome === 'committed'
-            ? 'Plan mode on. Use /plan off to leave.'
-            : 'Entering plan mode (applies from the next step). Use /plan off to leave.'
-          this.session.append('context/message', {
-            content: [{ type: 'text', text: msg }],
-            source: 'system',
-          })
-          this.ctx.emit('session/event', this.session, this.session.events[this.session.events.length - 1])
-        }
-        return
-      }
-
-      if (text.startsWith('/plan ')) {
-        const planMode = this.planMode
-        const instruction = text.slice(6).trim()
-        if (planMode) {
-          planMode.set(this.session, true, 'user_command')
-        }
-        if (instruction) {
-          this.inbox.push([{ type: 'text', text: instruction }])
-          if (this.status === 'idle') {
-            void this.drainInbox()
-          }
-        }
-        return
-      }
-    }
-
-    this.inbox.push(blocks)
-    if (this.status === 'idle') {
-      void this.drainInbox()
-    }
+    this.kicking = true
+    this.status = 'running'
+    this.ctx.emit('agent/status', this, 'running')
+    void this.kick()
   }
 
   /**
    * 手动触发会话压缩 (/compact)
    */
   async executeManualCompaction(): Promise<void> {
-    if (this.status === 'running') {
+    if (this.kicking || this.inMaintenance) {
       this.session.append('context/message', {
         content: [{ type: 'text', text: '当前智能体正在执行任务，请等待本轮任务完成后再执行 /compact。' }],
         source: 'system',
@@ -130,6 +236,7 @@ export class ReactLoopAgent implements Agent {
       return
     }
 
+    this.inMaintenance = true
     this.status = 'running'
     this.ctx.emit('agent/status', this, 'running')
     try {
@@ -167,125 +274,138 @@ export class ReactLoopAgent implements Agent {
         content: [{ type: 'text', text: `❌ 压缩执行失败: ${err?.message || String(err)}` }],
       })
     } finally {
+      this.inMaintenance = false
       this.status = 'idle'
       this.ctx.emit('agent/status', this, 'idle')
       await this.ctx.parallel('session/flush', this.session)
-      this.notifyIdle()
+      const replayWake = this.wakeRequested
+      this.wakeRequested = false
+      if (replayWake && this.inbox.hasPending) {
+        this.wakeDriver()
+      } else {
+        this.notifyIdle()
+      }
     }
+  }
+
+  private inferTurnTrigger(): TurnTrigger {
+    const first = this.inbox.nextStep[0] ?? this.inbox.nextTurn[0]
+    if (!first) return { kind: 'message', source: 'user' }
+    if (
+      first.source.kind === 'agent-relay' ||
+      first.source.kind === 'subagent-settled' ||
+      first.source.kind === 'system'
+    ) {
+      return { kind: 'injection', source: first.source.kind }
+    }
+    return { kind: 'message', source: 'user' }
   }
 
   /**
-   * 中途干预与航向纠偏（Mid-turn Steering）：
-   * 在 Agent 正在执行多步任务（running）时，直接向当前 Turn 注入即时干预信息，
-   * 下一步（Step）大模型在派生历史消息时会立即看到 <steering> 指示并调整后续行动。
+   * 将从持久化 Inbox 中领取的消息批次物化为对应语义的会话日志事件
    */
-  steer(content: ContentBlock[] | string): void {
-    const blocks: ContentBlock[] =
-      typeof content === 'string' ? [{ type: 'text', text: content }] : content
-
-    if (this.status === 'running') {
-      if (blocks.length === 1 && blocks[0].type === 'text') {
-        const text = blocks[0].text.trim()
-        if (text === '/plan off') {
-          this.planMode?.set(this.session, false, 'plan_off')
-          return
-        }
-        if (text === '/plan') {
-          this.planMode?.set(this.session, true, 'user_command')
-          return
-        }
-        if (text.startsWith('/plan ')) {
-          this.planMode?.set(this.session, true, 'user_command')
-          const instruction = text.slice(6).trim()
-          if (instruction) {
-            this.steer([{ type: 'text', text: instruction }])
-          }
-          return
-        }
-      }
-
-      this.session.append('steering/message', {
-        turn: this.turnCounter,
-        content: blocks,
-        source: 'user',
-      })
-    } else {
-      this.send(blocks)
-    }
-  }
-
-  cancel(reason?: string): void {
-    this.inbox = []
-    if (this.abortController) {
-      this.abortController.abort(reason ?? 'cancelled')
-    }
-  }
-
-  whenIdle(): Promise<void> {
-    if (this.status === 'idle' && this.inbox.length === 0) {
-      return Promise.resolve()
-    }
-    return new Promise((resolve) => {
-      this.idleWaiters.push(resolve)
-    })
-  }
-
-  private notifyIdle(): void {
-    const waiters = [...this.idleWaiters]
-    this.idleWaiters = []
-    for (const w of waiters) w()
-  }
-
-  private async drainInbox(): Promise<void> {
-    if (this.status === 'running') return
-
-    while (this.inbox.length > 0) {
-      const userBlocks = this.inbox.shift()
-      if (!userBlocks) continue
-
-      this.status = 'running'
-      this.ctx.emit('agent/status', this, 'running')
-      const turn = ++this.turnCounter
-
-      try {
-        await this.runTurn(turn, userBlocks)
-      } catch (err: any) {
-        this.session.append('turn/end', {
+  private materializeClaimedMessage(turn: number, msg: InboxMessage): void {
+    switch (msg.source.kind) {
+      case 'user':
+        this.session.append('user/message', { content: msg.content, source: 'user' })
+        break
+      case 'steering':
+        this.session.append('steering/message', {
           turn,
-          reason: { kind: 'error', step: 1, message: err?.message || String(err) },
+          content: msg.content,
+          source: msg.source.source ?? 'user',
         })
-        this.ctx.emit('agent/turn-end', this, turn, {
-          kind: 'error',
-          step: 1,
-          message: err?.message || String(err),
+        break
+      case 'agent-relay':
+        this.session.append('agent/relay', {
+          senderSessionId: msg.source.senderSessionId,
+          senderName: msg.source.senderName,
+          content: msg.content,
         })
-      } finally {
-        this.status = 'idle'
-        this.ctx.emit('agent/status', this, 'idle')
-        await this.ctx.parallel('session/flush', this.session)
-      }
+        break
+      case 'subagent-settled':
+        this.session.append('subagent/settled', {
+          childId: msg.source.childId,
+          name: msg.source.name,
+          stopReason: msg.source.stopReason,
+          summary: msg.source.summary,
+          isError: msg.source.isError,
+        })
+        break
+      case 'system':
+        this.session.append('context/message', { content: msg.content, source: 'system' })
+        break
     }
-
-    this.notifyIdle()
   }
 
-  private async runTurn(turn: number, userBlocks: ContentBlock[]): Promise<void> {
+  private async kick(): Promise<void> {
+    let shouldContinue = true
+    try {
+      while (shouldContinue) {
+        const turn = ++this.turnCounter
+        const trigger = this.inferTurnTrigger()
+        try {
+          shouldContinue = await this.runTurn(turn, trigger)
+        } catch (err: any) {
+          this.session.append('turn/end', {
+            turn,
+            reason: { kind: 'error', step: 1, message: err?.message || String(err) },
+          })
+          this.ctx.emit('agent/turn-end', this, turn, {
+            kind: 'error',
+            step: 1,
+            message: err?.message || String(err),
+          })
+          shouldContinue = false
+        }
+      }
+    } finally {
+      this.kicking = false
+      this.status = 'idle'
+      this.ctx.emit('agent/status', this, 'idle')
+      await this.ctx.parallel('session/flush', this.session)
+      const replayWake = this.wakeRequested
+      this.wakeRequested = false
+      if (replayWake && this.inbox.hasPending) {
+        this.wakeDriver()
+      } else {
+        this.notifyIdle()
+      }
+    }
+  }
+
+  private async runTurn(
+    turn: number,
+    trigger: TurnTrigger = { kind: 'message', source: 'user' },
+  ): Promise<boolean> {
     this.abortController = new AbortController()
     const signal = this.abortController.signal
 
-    this.session.append('turn/start', { turn, trigger: { kind: 'message', source: 'user' } })
+    this.session.append('turn/start', { turn, trigger })
     this.ctx.emit('agent/turn-start', this, turn)
 
-    this.session.append('user/message', { content: userBlocks, source: 'user' })
-
     let step = 0
+    let hasAttemptedStep = false
     const maxSteps = this.options.maxSteps ?? 30
     let endReason: TurnEndReason = { kind: 'completed' }
+    let target: InboxTarget = 'next-turn'
 
     while (step < maxSteps) {
       if (signal.aborted) {
         endReason = { kind: 'aborted', reason: signal.reason }
         break
+      }
+
+      // 在 Step 边界从持久化双队列中按目标策略领取输入批次（首步额外取走 1 条 next-turn，后续仅消耗 next-step）
+      const claimed = this.inbox.claim(target, turn)
+      if (!hasAttemptedStep && claimed.length === 0) {
+        endReason = { kind: 'completed' }
+        break
+      }
+      hasAttemptedStep = true
+
+      for (const msg of claimed) {
+        this.materializeClaimedMessage(turn, msg)
       }
 
       step++
@@ -310,7 +430,7 @@ export class ReactLoopAgent implements Agent {
       const assembly = await this.ctx.systemPrompt.assemble(this.session)
       const systemText = [renderPrompt(assembly, this.session), this.options.systemPrompt].filter(Boolean).join('\n\n')
 
-      // 2. 从事件流派生当前消息历史 (deriveMessages 纯函数投影，自动包含 steering 并过滤已压缩历史)
+      // 2. 从事件流派生当前消息历史 (deriveMessages 纯函数投影)
       const messages = this.session.deriveMessages()
 
       // 3. 调用大模型流式生成
@@ -332,6 +452,12 @@ export class ReactLoopAgent implements Agent {
           assembler.push(chunk)
         }
       } catch (err: any) {
+        if (signal.aborted) {
+          this.session.append('step/end', { turn, step })
+          this.ctx.emit('agent/step-end', this, turn, step)
+          endReason = { kind: 'aborted', reason: signal.reason }
+          break
+        }
         const msg = String(err?.message || err)
         if (
           (msg.includes('context_length_exceeded') ||
@@ -343,10 +469,15 @@ export class ReactLoopAgent implements Agent {
         ) {
           const res = await this.compaction.compactIfNeeded(this, 'context-overflow', signal)
           if (res) {
+            this.session.append('step/end', { turn, step })
+            this.ctx.emit('agent/step-end', this, turn, step)
             step--
+            target = 'next-step'
             continue
           }
         }
+        this.session.append('step/end', { turn, step })
+        this.ctx.emit('agent/step-end', this, turn, step)
         throw err
       }
 
@@ -358,20 +489,23 @@ export class ReactLoopAgent implements Agent {
         usage: assembler.usage,
       })
 
-      this.session.append('step/end', { turn, step })
-      this.ctx.emit('agent/step-end', this, turn, step)
-
       // 4. 检查是否有需要执行的工具调用
       const toolCalls = assistantBlocks.filter(
         (b): b is ToolCallBlock => b.type === 'tool-call',
       )
 
       if (toolCalls.length === 0) {
+        this.session.append('step/end', { turn, step })
+        this.ctx.emit('agent/step-end', this, turn, step)
+        if (this.inbox.nextStep.length > 0 && !signal.aborted) {
+          target = 'next-step'
+          continue
+        }
         endReason = { kind: 'completed' }
         break
       }
 
-      // 执行工具调用
+      // 执行工具调用（保持当前 step 开启；工具执行期到达的外部输入留在持久化 next-step 队列，待下一步边界领取）
       for (const call of toolCalls) {
         if (signal.aborted) {
           break
@@ -395,6 +529,7 @@ export class ReactLoopAgent implements Agent {
           name: call.name,
           arguments: call.arguments,
           session: this.session,
+          agent: this,
           signal,
         })
 
@@ -411,6 +546,10 @@ export class ReactLoopAgent implements Agent {
           isError: res.isError,
         })
       }
+
+      this.session.append('step/end', { turn, step })
+      this.ctx.emit('agent/step-end', this, turn, step)
+      target = 'next-step'
     }
 
     if (step >= maxSteps && endReason.kind === 'completed') {
@@ -423,6 +562,11 @@ export class ReactLoopAgent implements Agent {
 
     this.session.append('turn/end', { turn, reason: endReason })
     this.ctx.emit('agent/turn-end', this, turn, endReason)
+
+    if (endReason.kind !== 'completed') {
+      return false
+    }
+    return this.inbox.hasPending
   }
 }
 

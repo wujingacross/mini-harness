@@ -10,6 +10,13 @@ export interface SessionHeader {
   createdAt: number
   cwd?: string
   parentSession?: string
+  subagent?: {
+    provider: 'spawn' | 'fork'
+    name: string
+    label?: string
+    rootSessionId: string
+    depth: number
+  }
 }
 
 /** 对话轮次（Turn）的触发来源 */
@@ -24,6 +31,35 @@ export type TurnEndReason =
   | { kind: 'aborted'; reason?: string }          // 被外部打断/取消/崩溃中断
   | { kind: 'error'; step: number; message: string } // 异常报错终止
   | { kind: 'max-tokens' }                        // Token 达到上限
+
+/** Agent 持久化收件箱目标队列：'next-turn' 排队等待新轮次，'next-step' 在当前轮次下一步边界注入 */
+export type InboxTarget = 'next-turn' | 'next-step'
+
+export type InboxMessageSource =
+  | { kind: 'user' }
+  | { kind: 'steering'; source?: string }
+  | { kind: 'agent-relay'; senderSessionId: string; senderName: string }
+  | {
+      kind: 'subagent-settled'
+      childId: string
+      name: string
+      stopReason: 'completed' | 'aborted' | 'error'
+      summary: string
+      isError?: boolean
+    }
+  | { kind: 'system' }
+
+export interface InboxMessage {
+  id: string
+  content: ContentBlock[]
+  source: InboxMessageSource
+  createdAt?: number
+}
+
+export interface InboxState {
+  readonly 'next-turn': readonly InboxMessage[]
+  readonly 'next-step': readonly InboxMessage[]
+}
 
 /** 核心事件溯源契约：定义系统运行时发生的全部不可变事件类型与 Payload */
 export interface SessionEventMap {
@@ -124,6 +160,36 @@ export interface SessionEventMap {
     content: string
     source: 'user-command'
     messageSeq?: number
+  }
+
+  // 持久化双队列收件箱 (Durable Dual-Queue Inbox)
+  'agent/inbox/spliced': {
+    target: InboxTarget
+    start: number
+    removedCount?: number
+    inserted: InboxMessage[]
+    outcome?: 'canceled'
+  }
+
+  // 多智能体树状委派与协同 (Subagent Seam)
+  'subagent/catalog': {
+    childId: string
+    name: string
+    label: string
+    provider: 'spawn' | 'fork'
+    mode: 'continuable'
+  }
+  'subagent/settled': {
+    childId: string
+    name: string
+    stopReason: 'completed' | 'aborted' | 'error'
+    summary: string
+    isError?: boolean
+  }
+  'agent/relay': {
+    senderSessionId: string
+    senderName: string
+    content: ContentBlock[]
   }
 }
 

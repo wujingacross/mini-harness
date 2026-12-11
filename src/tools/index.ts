@@ -1,6 +1,7 @@
 import { Context, Service } from 'cordis'
 import type { ToolSchema } from '../system-prompt/index.js'
 import type { Session } from '../session/index.js'
+import type { Agent } from '../agent/index.js'
 
 export * from './bash.js'
 export * from './file.js'
@@ -22,6 +23,7 @@ export interface ToolExecution {
   name: string
   arguments: Record<string, unknown>
   session?: Session
+  agent?: Agent
   signal?: AbortSignal
 }
 

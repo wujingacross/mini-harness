@@ -2,6 +2,7 @@ import { Context, Service } from 'cordis'
 import type { ContentBlock, Message } from '../types/blocks.js'
 import {
   SESSION_FORMAT_VERSION,
+  type InboxState,
   type SessionEvent,
   type SessionEventMap,
   type SessionEventType,
@@ -33,8 +34,65 @@ function renderTagged(tag: string, content: ContentBlock[], source?: string): Co
   ]
 }
 
+export function initInboxState(): InboxState {
+  return { 'next-turn': [], 'next-step': [] }
+}
+
+/**
+ * 持久化双队列 Inbox 状态折叠函数（对标 dsh-agent-loop inboxProjectionDefinition）：
+ * 校验 splice 坐标越界以及跨 'next-turn' / 'next-step' 的重复 message.id
+ */
+export function foldInboxEvent(state: InboxState, event: SessionEvent): InboxState {
+  if (event.type !== 'agent/inbox/spliced') return state
+  const splice = event.data
+  const inbox = state[splice.target]
+  const removedCount = splice.removedCount ?? 0
+
+  if (
+    !Number.isSafeInteger(splice.start) ||
+    splice.start < 0 ||
+    splice.start > inbox.length ||
+    !Number.isSafeInteger(removedCount) ||
+    removedCount < 0 ||
+    splice.start + removedCount > inbox.length
+  ) {
+    throw new Error(`Invalid persisted inbox splice at session seq ${event.seq}`)
+  }
+
+  const next = [
+    ...inbox.slice(0, splice.start),
+    ...splice.inserted,
+    ...inbox.slice(splice.start + removedCount),
+  ]
+  const ids = new Set<string>()
+  const combined =
+    splice.target === 'next-turn'
+      ? [...next, ...state['next-step']]
+      : [...state['next-turn'], ...next]
+
+  for (const message of combined) {
+    if (ids.has(message.id)) {
+      throw new Error(`Invalid persisted inbox splice at session seq ${event.seq}: duplicate message "${message.id}"`)
+    }
+    ids.add(message.id)
+  }
+
+  return splice.target === 'next-turn'
+    ? { 'next-turn': next, 'next-step': state['next-step'] }
+    : { 'next-turn': state['next-turn'], 'next-step': next }
+}
+
+export function deriveInbox(events: readonly SessionEvent[]): InboxState {
+  let state = initInboxState()
+  for (const event of events) {
+    state = foldInboxEvent(state, event)
+  }
+  return state
+}
+
 export class Session {
   private log: SessionEvent[] = []
+  private _inbox: InboxState = initInboxState()
   readonly header: SessionHeader
   onAppend?: (event: SessionEvent) => void
 
@@ -45,10 +103,12 @@ export class Session {
       createdAt: header?.createdAt ?? Date.now(),
       cwd: header?.cwd,
       parentSession: header?.parentSession,
+      subagent: header?.subagent ? structuredClone(header.subagent) : undefined,
     }
 
     if (seed) {
       this.log = seed.map((event) => structuredClone(event))
+      this._inbox = deriveInbox(this.log)
     }
   }
 
@@ -64,6 +124,10 @@ export class Session {
     return this.log.length
   }
 
+  get inbox(): InboxState {
+    return this._inbox
+  }
+
   append<T extends SessionEventType>(type: T, data: SessionEventMap[T]): SessionEvent<T> {
     const event = {
       type,
@@ -72,13 +136,33 @@ export class Session {
       data: structuredClone(data),
     } as SessionEvent<T>
 
+    const nextInbox =
+      event.type === 'agent/inbox/spliced' ? foldInboxEvent(this._inbox, event) : this._inbox
+
     this.log.push(event)
+    this._inbox = nextInbox
     this.onAppend?.(event)
     return event
   }
 
   deriveMessages(): Message[] {
     const messages: Message[] = []
+    const pendingToolCallIds = new Set<string>()
+    const deferredUserMessages: Message[] = []
+
+    const flushDeferredUserMessages = () => {
+      while (deferredUserMessages.length > 0) {
+        messages.push(deferredUserMessages.shift()!)
+      }
+    }
+
+    const pushUserMessage = (msg: Message) => {
+      if (pendingToolCallIds.size > 0) {
+        deferredUserMessages.push(msg)
+      } else {
+        messages.push(msg)
+      }
+    }
 
     // 收集所有被压缩操作遮蔽的历史事件序号 (seq) 与起始替换位置映射
     const shadowedSeqs = new Set<number>()
@@ -103,7 +187,7 @@ export class Session {
       if (summaryAtStartSeq.has(event.seq)) {
         const summary = summaryAtStartSeq.get(event.seq)!
         if (summary.length > 0) {
-          messages.push({
+          pushUserMessage({
             role: 'user',
             content: renderTagged('context', structuredClone(summary), 'compaction'),
           })
@@ -117,12 +201,22 @@ export class Session {
 
       switch (event.type) {
         case 'user/message': {
-          messages.push({ role: 'user', content: structuredClone(event.data.content) })
+          pushUserMessage({ role: 'user', content: structuredClone(event.data.content) })
           break
         }
         case 'assistant/message': {
           if (event.data.content.length === 0) break
-          messages.push({ role: 'assistant', content: structuredClone(event.data.content) })
+          if (pendingToolCallIds.size > 0) {
+            pendingToolCallIds.clear()
+            flushDeferredUserMessages()
+          }
+          const cloned = structuredClone(event.data.content)
+          messages.push({ role: 'assistant', content: cloned })
+          for (const block of cloned) {
+            if (block.type === 'tool-call') {
+              pendingToolCallIds.add(block.id)
+            }
+          }
           break
         }
         case 'tool/result': {
@@ -131,21 +225,25 @@ export class Session {
             role: 'user',
             content: [{ type: 'tool-result', toolCallId: callId, content, isError }],
           })
+          pendingToolCallIds.delete(callId)
+          if (pendingToolCallIds.size === 0) {
+            flushDeferredUserMessages()
+          }
           break
         }
         case 'context/message': {
           const { content, source } = event.data
-          messages.push({ role: 'user', content: renderTagged('context', structuredClone(content), source) })
+          pushUserMessage({ role: 'user', content: renderTagged('context', structuredClone(content), source) })
           break
         }
         case 'steering/message': {
           const { content, source } = event.data
-          messages.push({ role: 'user', content: renderTagged('steering', structuredClone(content), source) })
+          pushUserMessage({ role: 'user', content: renderTagged('steering', structuredClone(content), source) })
           break
         }
         case 'skill/catalog': {
           if (event.data.content) {
-            messages.push({
+            pushUserMessage({
               role: 'user',
               content: [{ type: 'text', text: event.data.content }],
             })
@@ -154,15 +252,38 @@ export class Session {
         }
         case 'skill/invoked': {
           if (event.data.content) {
-            messages.push({
+            pushUserMessage({
               role: 'user',
               content: [{ type: 'text', text: event.data.content }],
             })
           }
           break
         }
+        case 'agent/relay': {
+          const { senderName, content } = event.data
+          pushUserMessage({
+            role: 'user',
+            content: renderTagged('agent-message', structuredClone(content), senderName),
+          })
+          break
+        }
+        case 'subagent/settled': {
+          const { name, stopReason, summary } = event.data
+          pushUserMessage({
+            role: 'user',
+            content: [
+              {
+                type: 'text',
+                text: `<subagent_settled name="${name}" status="${stopReason}">\n${summary}\n</subagent_settled>`,
+              },
+            ],
+          })
+          break
+        }
       }
     }
+
+    flushDeferredUserMessages()
     return messages
   }
 }

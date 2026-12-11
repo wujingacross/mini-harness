@@ -82,6 +82,18 @@ export const EventReplayView: React.FC = () => {
         icon: 'fa-wand-magic-sparkles',
       }
     }
+    if (type.startsWith('subagent/') || type === 'agent/relay') {
+      return {
+        bg: 'bg-violet-50 text-violet-700 border-violet-200',
+        icon: 'fa-sitemap',
+      }
+    }
+    if (type === 'agent/inbox/spliced') {
+      return {
+        bg: 'bg-cyan-50 text-cyan-700 border-cyan-200',
+        icon: 'fa-inbox',
+      }
+    }
     return {
       bg: 'bg-slate-50 text-slate-700 border-slate-200',
       icon: 'fa-cube',
@@ -148,6 +160,42 @@ export const EventReplayView: React.FC = () => {
       return (
         <span className="font-mono text-xs text-teal-700">
           用户显式激活技能 <strong>/{data.name}</strong>
+        </span>
+      )
+    }
+    if (evt.type === 'subagent/catalog') {
+      return (
+        <span className="font-mono text-xs text-violet-700">
+          派生子智能体 <strong>@{data.name}</strong> ({data.provider}) — {data.label}
+        </span>
+      )
+    }
+    if (evt.type === 'subagent/settled') {
+      return (
+        <span className="font-mono text-xs text-violet-700">
+          子智能体 <strong>@{data.name}</strong> 结束 ({data.stopReason})
+        </span>
+      )
+    }
+    if (evt.type === 'agent/relay') {
+      return (
+        <span className="font-mono text-xs text-violet-700">
+          来自 <strong>@{data.senderName}</strong> 的协作消息
+        </span>
+      )
+    }
+    if (evt.type === 'agent/inbox/spliced') {
+      const insertedLen = Array.isArray(data.inserted) ? data.inserted.length : 0
+      const removedLen = data.removedCount ?? 0
+      const opLabel =
+        data.outcome === 'canceled'
+          ? `取消 (${removedLen} 项)`
+          : insertedLen > 0
+            ? `入队 +${insertedLen}`
+            : `领取 -${removedLen}`
+      return (
+        <span className="font-mono text-xs text-cyan-700">
+          Inbox [<strong>{data.target}</strong>] · {opLabel} (pos={data.start})
         </span>
       )
     }

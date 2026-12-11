@@ -141,39 +141,84 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
           <span>deepseek-harness</span>
         </div>
 
-        <div className="pl-3 space-y-0.5">
-          {sessions.map((ses) => {
-            const isCurrent = ses.id === currentSessionId
-            const displayName = ses.title || ses.id.replace(/^ses_\d+_/, 'Session ')
-            return (
-              <div
-                key={ses.id}
-                onClick={() => switchSession(ses.id)}
-                className={`group px-2.5 py-1.5 rounded-lg text-xs cursor-pointer flex items-center justify-between transition select-none ${
-                  isCurrent
-                    ? 'bg-slate-100 text-slate-900 font-medium'
-                    : 'hover:bg-slate-100/60 text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <span className="truncate pr-2">{displayName}</span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-[10px] text-slate-400 group-hover:hidden font-normal">
-                    {formatRelativeTime(ses.createdAt)}
-                  </span>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      deleteSession(ses.id)
-                    }}
-                    className="hidden group-hover:flex w-5 h-5 rounded items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 transition cursor-pointer"
-                    title="删除会话"
+        <div className="pl-2 space-y-0.5">
+          {(() => {
+            const byParent = new Map<string, typeof sessions>()
+            const roots: typeof sessions = []
+            const sessionIds = new Set(sessions.map((s) => s.id))
+
+            for (const ses of sessions) {
+              if (ses.parentSession && sessionIds.has(ses.parentSession)) {
+                const list = byParent.get(ses.parentSession) || []
+                list.push(ses)
+                byParent.set(ses.parentSession, list)
+              } else {
+                roots.push(ses)
+              }
+            }
+
+            const renderNode = (ses: (typeof sessions)[number], depth = 0): React.ReactNode => {
+              const isCurrent = ses.id === currentSessionId
+              const isSubagent = Boolean(ses.subagent)
+              const displayName = isSubagent
+                ? ses.subagent!.name
+                : ses.title || ses.id.replace(/^ses_\d+_/, 'Session ')
+              const children = byParent.get(ses.id) || []
+
+              return (
+                <div key={ses.id}>
+                  <div
+                    onClick={() => switchSession(ses.id)}
+                    style={{ paddingLeft: `${8 + depth * 12}px` }}
+                    className={`group pr-2 py-1.5 rounded-lg text-xs cursor-pointer flex items-center justify-between transition select-none ${
+                      isCurrent
+                        ? 'bg-slate-100 text-slate-900 font-medium'
+                        : 'hover:bg-slate-100/60 text-slate-600 hover:text-slate-900'
+                    }`}
                   >
-                    <i className="fa-regular fa-trash-can text-[10px]"></i>
-                  </button>
+                    <div className="flex items-center gap-1.5 min-w-0 pr-2">
+                      {isSubagent && (
+                        <span className="text-slate-400 text-[10px] shrink-0" title={`子智能体 (${ses.subagent?.provider})`}>
+                          ↳
+                        </span>
+                      )}
+                      {ses.running && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse shrink-0" title="运行中" />
+                      )}
+                      <span className="truncate">{displayName}</span>
+                      {isSubagent && (
+                        <span className="text-[9px] px-1 py-0.2 rounded bg-violet-50 text-violet-700 border border-violet-200/70 font-mono shrink-0">
+                          {ses.subagent!.provider}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[10px] text-slate-400 group-hover:hidden font-normal">
+                        {formatRelativeTime(ses.createdAt)}
+                      </span>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          deleteSession(ses.id)
+                        }}
+                        className="hidden group-hover:flex w-5 h-5 rounded items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 transition cursor-pointer"
+                        title="删除会话"
+                      >
+                        <i className="fa-regular fa-trash-can text-[10px]"></i>
+                      </button>
+                    </div>
+                  </div>
+                  {children.length > 0 && (
+                    <div className="space-y-0.5">
+                      {children.map((child) => renderNode(child, Math.min(depth + 1, 4)))}
+                    </div>
+                  )}
                 </div>
-              </div>
-            )
-          })}
+              )
+            }
+
+            return roots.map((r) => renderNode(r, 0))
+          })()}
         </div>
       </div>
 

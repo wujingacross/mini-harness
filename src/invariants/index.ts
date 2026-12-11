@@ -58,11 +58,26 @@ export function applyInvariants(ctx: Context, config: InvariantsConfig = {}) {
     return trace
   }
 
-  // 监听所有新创建的 Session
+  // 监听所有新创建的 Session（同步 seed 历史状态以兼容 resume 与 fork-in-process）
   ctx.on('session/created', (session: Session) => {
-    getTrace(session)
-    if (session.events.length > 0 && shouldFreeze) {
-      for (const e of session.events) {
+    const trace = getTrace(session)
+    for (const e of session.events) {
+      trace.lastSeq = e.seq
+      if (e.type === 'turn/start') {
+        trace.openTurn = e.data.turn
+        trace.nextTurn = e.data.turn + 1
+        trace.openStep = null
+        trace.nextStep = 1
+      } else if (e.type === 'turn/end') {
+        trace.openTurn = null
+        trace.openStep = null
+      } else if (e.type === 'step/start') {
+        trace.openStep = e.data.step
+        trace.nextStep = e.data.step + 1
+      } else if (e.type === 'step/end') {
+        trace.openStep = null
+      }
+      if (shouldFreeze) {
         deepFreeze(e)
       }
     }

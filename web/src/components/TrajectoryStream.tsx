@@ -224,6 +224,25 @@ export const TrajectoryStream: React.FC = () => {
           id: `skill_inv_${evt.seq ?? list.length}`,
           content: `⚡ 已显式激活技能 /${evt.data?.name || 'unknown'} 并注入完整指令上下文`,
         })
+      } else if (evt.type === 'agent/relay') {
+        flushStreamingThink()
+        flushStreamingText()
+        const relayText = Array.isArray(evt.data?.content)
+          ? evt.data.content.map((b: any) => b.text || '').join('\n')
+          : ''
+        list.push({
+          kind: 'system',
+          id: `relay_${evt.seq ?? list.length}`,
+          content: `📨 来自 @${evt.data?.senderName || 'agent'} 的协作消息：${relayText.slice(0, 180)}${relayText.length > 180 ? '...' : ''}`,
+        })
+      } else if (evt.type === 'subagent/settled') {
+        flushStreamingThink()
+        flushStreamingText()
+        list.push({
+          kind: 'system',
+          id: `sub_settled_${evt.seq ?? list.length}`,
+          content: `🤖 子智能体 "${evt.data?.name}" 已完成 (${evt.data?.stopReason})：${String(evt.data?.summary || '').slice(0, 160)}`,
+        })
       } else if (evt.type === 'context/message') {
         flushStreamingThink()
         flushStreamingText()
@@ -384,6 +403,27 @@ export const TrajectoryStream: React.FC = () => {
               icon = 'fa-wand-magic-sparkles'
               label = 'Skill'
               paramText = tool.args?.name ? `加载技能 · ${tool.args.name}` : '加载技能指令'
+            } else if (tool.name === 'subagent' || tool.name === 'subagent_fork') {
+              icon = 'fa-robot'
+              label = tool.name === 'subagent_fork' ? 'Fork Subagent' : 'Subagent'
+              const subName = tool.args?.name ? `@${tool.args.name}` : 'auto'
+              paramText = `${subName} · ${tool.args?.description || '委派子任务'}`
+            } else if (tool.name === 'send_message') {
+              icon = 'fa-paper-plane'
+              label = 'Send Message'
+              paramText = `-> @${tool.args?.agent || 'agent'}`
+            } else if (tool.name === 'list_agents') {
+              icon = 'fa-sitemap'
+              label = 'List Agents'
+              paramText = '枚举协作智能体树'
+            } else if (tool.name === 'wait_agent') {
+              icon = 'fa-hourglass-half'
+              label = 'Wait Agent'
+              paramText = `等待协作输入 (${tool.args?.timeout_ms ?? 15000}ms)`
+            } else if (tool.name === 'interrupt_agent') {
+              icon = 'fa-hand'
+              label = 'Interrupt'
+              paramText = `中断 @${tool.args?.agent || 'agent'}`
             }
 
             return (

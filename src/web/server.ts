@@ -14,6 +14,7 @@ import {
   type PendingUserQuestion,
 } from '../interaction/index.js'
 import type { SkillRegistry } from '../skill/index.js'
+import type { SubagentRuntime } from '../subagent/index.js'
 
 export interface WebServerConfig {
   port?: number
@@ -352,7 +353,11 @@ export class WebServer extends Service {
           }
 
           if (!title) {
-            title = id.startsWith('ses_') ? '新会话' : id
+            if (ses?.header?.subagent?.name) {
+              title = `${ses.header.subagent.name}${ses.header.subagent.label ? ` · ${ses.header.subagent.label}` : ''}`
+            } else {
+              title = id.startsWith('ses_') ? '新会话' : id
+            }
           }
 
           const createdAt = ses?.header?.createdAt || headerMap.get(id)?.createdAt || 0
@@ -364,6 +369,9 @@ export class WebServer extends Service {
             completed: todos.filter(t => t.status === 'completed').length,
             inProgress: todos.filter(t => t.status === 'in_progress').length,
           }
+          const liveAgent =
+            this.activeAgents.get(id) ||
+            this.ctx.agents.list().find((a) => a.session.id === id)
 
           return {
             id,
@@ -372,6 +380,9 @@ export class WebServer extends Service {
             eventsCount: ses?.events.length || 0,
             plan: planState,
             todosCount,
+            parentSession: ses?.header?.parentSession,
+            subagent: ses?.header?.subagent,
+            running: liveAgent?.status === 'running',
           }
         })
       )
@@ -436,6 +447,7 @@ export class WebServer extends Service {
         JSON.stringify({
           sessionId: session.id,
           events: session.events,
+          inbox: session.inbox,
           plan,
           todos,
           approvalPolicy,
@@ -692,6 +704,22 @@ export class WebServer extends Service {
       pending.resolve({ answers })
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ status: 'answered', requestId: pending.info.requestId }))
+      return
+    }
+
+    // GET /api/sessions/:id/subagents - List Subagent Tree Descendants
+    const subagentsMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/subagents$/)
+    if (subagentsMatch && method === 'GET') {
+      const sessionId = subagentsMatch[1]!
+      const runtime = this.ctx.get('subagents') as SubagentRuntime | undefined
+      if (!runtime) {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ descendants: [] }))
+        return
+      }
+      const descendants = runtime.listDescendants(sessionId)
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ descendants }))
       return
     }
 

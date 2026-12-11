@@ -5,6 +5,15 @@ export interface SessionHeader {
   title?: string
   createdAt?: number
   eventsCount: number
+  parentSession?: string
+  subagent?: {
+    provider: 'spawn' | 'fork'
+    name: string
+    label?: string
+    rootSessionId: string
+    depth: number
+  }
+  running?: boolean
 }
 
 export interface SessionEvent {
@@ -224,6 +233,8 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setStepCount((prev) => prev + 1)
         } else if (event.type === 'turn/end') {
           setIsRunning(false)
+          loadSessions()
+        } else if (event.type === 'subagent/catalog' || event.type === 'subagent/settled') {
           loadSessions()
         }
       } catch {

@@ -18,6 +18,7 @@ import ToolTodo from '../todo/index.js'
 import ApprovalPlugin from '../approval/index.js'
 import InteractionPlugin from '../interaction/index.js'
 import SkillPlugin from '../skill/index.js'
+import SubagentPlugin from '../subagent/index.js'
 import { existsSync } from 'node:fs'
 import { execSync } from 'node:child_process'
 import WebServer from '../web/index.js'
@@ -69,6 +70,7 @@ async function main() {
   await ctx.plugin(PlanMode, { autoApprove: false })
   await ctx.plugin(ToolTodo)
   await ctx.plugin(SkillPlugin, { defaultCwd: process.cwd() })
+  await ctx.plugin(SubagentPlugin, { maxDepth: 2 })
 
   // 3. 注册系统提示词
   ctx.systemPrompt.section({
