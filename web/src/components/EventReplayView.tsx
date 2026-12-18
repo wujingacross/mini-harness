@@ -116,6 +116,20 @@ export const EventReplayView: React.FC = () => {
         </span>
       )
     }
+    if (evt.type === 'tool/ptc-dispatch-start') {
+      return (
+        <span className="font-mono text-xs text-emerald-700">
+          PTC 派发 <strong>tools.{data.name}</strong> ({data.subCallId?.slice(-10)})
+        </span>
+      )
+    }
+    if (evt.type === 'tool/ptc-dispatch') {
+      return (
+        <span className="font-mono text-xs">
+          PTC 子调用 <strong>tools.{data.name}</strong>: {data.isError ? <span className="text-red-600 font-semibold">失败</span> : <span className="text-emerald-600 font-semibold">成功</span>} ({data.subCallId?.slice(-10)})
+        </span>
+      )
+    }
     if (evt.type === 'todo/write') {
       const todos = data.todos || []
       const done = todos.filter((t: any) => t.status === 'completed').length

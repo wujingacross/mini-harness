@@ -1,6 +1,6 @@
 # Mini Harness 核心架构演进路线图 (Architecture Roadmap)
 
-> **当前基线**: `v1.8.0`（已完成 Milestone 1 ~ 13 全景路线）  
+> **当前基线**: `v1.9.0`（已完成 Milestone 1 ~ 14 全景路线与 Hardening M13.5 加固）  
 > **对标参考**: `deepseek-harness` **`dsh-v0.3.0-rc.4`**（commit `9e7a095561`）  
 > **演进方针**: 持续对齐最新版官方 `deepseek-harness` 的底层微内核本质（Cordis 插件容器、事件溯源日志、`Surface` / `SessionProjection` 增量投影、Capability Seams 与安全受限编程式调用），聚焦核心 Coding Agent 基础设施，主动剥离商业化与跨主机产品外围复杂度。
 
@@ -18,7 +18,7 @@
 | **Milestone 12** | ✅ 已完成 | 多智能体协同与持久化双队列收件箱 | `@deepseek-ai/dsh-subagent`<br>`@deepseek-ai/dsh-subagent-spawn-in-process`<br>`@deepseek-ai/dsh-subagent-fork-in-process`<br>`@deepseek-ai/dsh-tool-subagent` / `control` | 同进程父子激活（共享 `SessionStore`）、持久化 `next-turn`/`next-step` `ReactLoopInbox`、委派与控制工具拆分 (`v1.7.0`) |
 | **Milestone 13** | ✅ 已完成 | 增量状态投影 Capability Seam | `@deepseek-ai/dsh-session-projection`<br>`@deepseek-ai/dsh-session/surface` | `ctx.sessionProjections` 统一注册表与 Watermark Cell、`messages` / `inbox` / `plan` / `todos` / `approvalPolicy` / `subagentCatalog` 迁移、SSE `session/projection` 推送与 Web `QueueDock` (`v1.8.0`) |
 | **Hardening (M13.5)** | ✅ 已完成 | 全里程碑核心底座对齐加固 | `@deepseek-ai/dsh-tools`<br>`@deepseek-ai/dsh-fs`<br>`@deepseek-ai/dsh-fs-observation-policy`<br>`@deepseek-ai/dsh-subagent`<br>`@deepseek-ai/dsh-session-store` | `isConcurrencySafe` 工具批处理与 `pre/post/result` 钩子、`ctx.fs` (`LocalFileSystem`) + `fsObservationPolicy` 过期防护、持久化投影 Checkpoint、`agent/turn-stopping` / `request-error` / `assistant/attempt`、`SubagentCapacity` 并发池与 SSE `?sinceSeq=` (`v1.8.x`) |
-| **Milestone 14** | 📋 规划中 | Programmatic Tool Calling (PTC) | `@deepseek-ai/dsh-ptc-runtime`<br>`@deepseek-ai/dsh-tool-registry-ptc`<br>`@deepseek-ai/dsh-tool-registry-native` | 基于 `ToolStep` / Root Registry 的 `run_code`、`tools:ptc-only` + `tools:sdk` 生成、`inspect(...)` 与配额/并发控制 (`v1.9.0`) |
+| **Milestone 14** | ✅ 已完成 | Programmatic Tool Calling (PTC) | `@deepseek-ai/dsh-ptc-runtime`<br>`@deepseek-ai/dsh-ptc-runtime-node`<br>`@deepseek-ai/dsh-tool-registry-ptc`<br>`@deepseek-ai/dsh-tool-registry-native` | `ctx.ptcRuntime` (`NodePtcRuntime` + `stripTypeScriptTypes` VM 沙箱)、`ToolRegistry.setRoot()` 根切换、`run_code`、`tools:ptc-only` + `tools:sdk`、`tool/ptc-dispatch-*` 审计与 Web 子调用卡片 (`v1.9.0`) |
 
 ---
 
@@ -125,37 +125,36 @@ sequenceDiagram
 
 ---
 
-## ⚙️ 里程碑 14：Programmatic Tool Calling (`ctx.ptcRuntime` + `run_code`)
+## ⚙️ 里程碑 14：Programmatic Tool Calling (`ctx.ptcRuntime` + `run_code`)（✅ 已完成）
 
 > **架构修正说明**：官方在 `dsh-v0.3.0` 周期已**正式下线 `@deepseek-ai/dsh-tool-executor-ptc` 与整套 `packages/workflow/*`**，统一演进为 **Root Tool Registry 切换机制**（`dsh-tool-registry-native` vs `dsh-tool-registry-ptc`）+ 独立的 **`@deepseek-ai/dsh-ptc-runtime`**。
 
 ### 1. 对标最新官方的架构设计
-1. **代码执行运行时接缝（`src/ptc-runtime/`，对标 `@deepseek-ai/dsh-ptc-runtime`）**
+1. **代码执行运行时接缝（`src/ptc-runtime/`，对标 `@deepseek-ai/dsh-ptc-runtime` + `ptc-runtime-node`）**
    - 提供 `ctx.ptcRuntime` 服务：`resolve()` + `run(PtcRunSpec)` + `release(owner)`；
-   - 支持函数体 / Scoped REPL 形式运行受限 TypeScript（类型擦除后执行，禁止逃逸宿主敏感全局能力），捕获 stdout/stderr 到 `output: PtcOutput[]` 并暴露内置 `inspect(...values)` 显式呈现检查结果；
-   - 所有宿主工具以 `PtcBindingNamespace`（`global: 'tools'`，Null-prototype 属性保护防原型污染）暴露为异步函数，并严格约束超时（`timeoutMs`）与 `AbortSignal` 硬中止。
-2. **PTC 工具注册表根切换（`src/tool-registry-ptc/`，对标 `@deepseek-ai/dsh-tool-registry-ptc`）**
-   - `ToolRegistry` 支持 Native 模式与 PTC 模式切换（`ToolStep` / Root Registry）：在 PTC 模式下仅向模型暴露单一保留工具 **`run_code({ code, description, timeoutMs? })`**；
-   - **确定性 TypeScript SDK 自动生成**：根据当前 Step 可见工具的 `ToolSchema` 自动生成 `declare namespace tools { ... }` 与调用规范注入系统提示词（`tools:ptc-only` + `tools:sdk`）；
+   - 基于 Node 原生 `stripTypeScriptTypes` 与 `node:vm`（关闭 `strings`/`wasm` 动态求值）安全执行受限 TypeScript 异步函数体，将 `inspect(...values)` / `console.*` 采集到 `output: PtcOutput[]`（支持 `BoundedOutputCollector` 字节限额截断与 `PtcInspectableValue`）；
+   - 将宿主工具以 `PtcBindingNamespace`（`global: 'tools'`，Null-prototype 属性保护防原型污染 + 类型化 `ToolCallError`）暴露为异步函数，并严格约束 `timeoutMs` 与 `AbortSignal` 硬中止。
+2. **PTC 工具注册表根切换（`src/tool-registry-ptc/` + `src/tools/`，对标 `@deepseek-ai/dsh-tool-registry-ptc`）**
+   - `ToolRegistry` 支持 `setRoot()`、`NativeToolRegistry` 与 `executeNative()`：切换为 `PtcToolRegistry` 后模型仅可见 **`run_code({ code, description, timeoutMs? })`**，直接调用原生工具名按未注册拒绝；
+   - **确定性 TypeScript SDK 自动生成**：`renderToolsSdk()` 按工具名字典序确定性生成 `tools:ptc-only` 与 `tools:sdk` 系统提示词段落；
    - **配额、并发池与安全复用**：
-     - 复用工具并发调度契约限制 `maxParallelSubCalls`，并按 `floor(timeoutMs / 60000 * maxSubCallsPerMinute)` 计算单程序总调用预算以防死循环；
-     - 为嵌套子调用分配确定性 ID（`<parentCallId>:ptc:<n>`），每一次工具调用依然完整穿过 M9 Plan 策略、M10 `ctx.approval` 审批守卫与审计日志；
-     - 若模型绕过 `run_code` 直接调用内部绑定工具名，直接返回 `UNKNOWN_TOOL` 拒绝。
+     - 按 `isConcurrencySafe` + `maxParallelSubCalls` 调度并发与序屏障，按 `floor(timeoutMs / 60000 * maxSubCallsPerMinute)` 计算调用上限；
+     - 分配 `${parentCallId}:ptc:${n}` ID，经由 `executeNative()` 穿透 M9 Plan 策略、M10 `ctx.approval`、M13.5 `ctx.fs` 守卫并记录 log-only 审计事件 `tool/ptc-dispatch-start` / `tool/ptc-dispatch`。
 
 ```mermaid
 sequenceDiagram
     participant ReactAgent as ReactLoopAgent
     participant PtcReg as PtcToolRegistry
-    participant PtcRun as PtcRuntime
+    participant PtcRun as NodePtcRuntime
     participant ToolPipe as NestedToolPipeline
 
     ReactAgent->>PtcReg: run_code({ code, description })
     PtcReg->>PtcRun: run(program, bindings={ tools }, budget)
-    loop 多步脚本编排 (并发受控)
+    alt 沙箱内多工具编排 (并发受控)
         PtcRun->>ToolPipe: await tools.view_file / grep_search (id: call:ptc:N)
-        ToolPipe-->>PtcRun: 类型化 JSON / Image / 受控错误
+        ToolPipe-->>PtcRun: 输出正文或 ToolCallError
     end
-    PtcRun-->>PtcReg: { value, output(inspect), outputTruncated, error? }
+    PtcRun-->>PtcReg: { output(inspect), outputTruncated, error? }
     PtcReg-->>ReactAgent: tool/result (单次汇总进上下文)
 ```
 

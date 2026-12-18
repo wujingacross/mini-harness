@@ -7,7 +7,13 @@ export * from './bash.js'
 export * from './file.js'
 export * from './search.js'
 
+export const RUN_CODE_NAME = 'run_code'
 export const DEFAULT_MAX_PARALLEL_TOOL_CALLS = 10
+
+export interface ToolRootRegistry {
+  get(name: string): ToolDefinition | undefined
+  getAll(): readonly ToolDefinition[]
+}
 
 export interface ToolDefinition<TArgs = any> {
   name: string
@@ -110,9 +116,22 @@ declare module 'cordis' {
   }
 }
 
+export class NativeToolRegistry implements ToolRootRegistry {
+  constructor(private readonly tools: ReadonlyMap<string, ToolDefinition>) {}
+
+  get(name: string): ToolDefinition | undefined {
+    return this.tools.get(name)
+  }
+
+  getAll(): readonly ToolDefinition[] {
+    return Array.from(this.tools.values())
+  }
+}
+
 export class ToolRegistry extends Service {
   static inject = ['systemPrompt']
   private tools = new Map<string, ToolDefinition>()
+  private activeRoot: ToolRootRegistry | undefined
 
   constructor(ctx: Context) {
     super(ctx, 'tools')
@@ -121,21 +140,57 @@ export class ToolRegistry extends Service {
     this.ctx.systemPrompt.registerTools(() => this.schemas())
   }
 
+  /**
+   * 切换模型可见工具根注册表（对标 @deepseek-ai/dsh-tools `setRoot`）：
+   * - 未切换时使用原生注册表（模型直接可见全部已注册工具）；
+   * - 切换为 PtcToolRegistry 时，模型仅可见 `run_code`，底层能力通过 `nativeTools()` 绑定到沙箱 SDK；
+   * - 返回清理函数，卸载时恢复原生工具根。
+   */
+  setRoot(root: ToolRootRegistry): () => void {
+    if (this.activeRoot !== undefined) {
+      throw new Error('ToolRegistry already has an active root registry; dispose the current root first.')
+    }
+    this.activeRoot = root
+    this.ctx.emit('tools/change')
+    return () => {
+      if (this.activeRoot === root) {
+        this.activeRoot = undefined
+        this.ctx.emit('tools/change')
+      }
+    }
+  }
+
+  hasCustomRoot(): boolean {
+    return this.activeRoot !== undefined
+  }
+
   register(tool: ToolDefinition): () => void {
     this.tools.set(tool.name, tool)
     this.ctx.emit('tools/change')
     return () => {
-      this.tools.delete(tool.name)
-      this.ctx.emit('tools/change')
+      if (this.tools.get(tool.name) === tool) {
+        this.tools.delete(tool.name)
+        this.ctx.emit('tools/change')
+      }
     }
   }
 
-  get(name: string): ToolDefinition | undefined {
+  /** 获取当前宿主已注册的底层工具定义（不受 Root 视图屏蔽影响，供 PTC SDK 绑定消费） */
+  nativeTools(): readonly ToolDefinition[] {
+    return Array.from(this.tools.values())
+  }
+
+  nativeGet(name: string): ToolDefinition | undefined {
     return this.tools.get(name)
   }
 
+  get(name: string): ToolDefinition | undefined {
+    return this.activeRoot ? this.activeRoot.get(name) : this.tools.get(name)
+  }
+
   schemas(): ToolSchema[] {
-    return Array.from(this.tools.values()).map((t) => ({
+    const visible = this.activeRoot ? this.activeRoot.getAll() : Array.from(this.tools.values())
+    return visible.map((t) => ({
       name: t.name,
       description: t.description,
       parameters: t.parameters,
@@ -145,9 +200,9 @@ export class ToolRegistry extends Service {
   /**
    * 判断单次工具调用的调度模式（fail-closed：非明确 true 均为 exclusive）
    */
-  executionMode(call: { name: string; arguments: Record<string, unknown> }): 'parallel' | 'exclusive' {
+  executionMode(call: { name: string; arguments: Record<string, unknown> }, useNative = false): 'parallel' | 'exclusive' {
     try {
-      const tool = this.tools.get(call.name)
+      const tool = useNative ? this.tools.get(call.name) : this.get(call.name)
       if (!tool?.isConcurrencySafe) return 'exclusive'
       return tool.isConcurrencySafe(call.arguments) === true ? 'parallel' : 'exclusive'
     } catch {
@@ -242,6 +297,20 @@ export class ToolRegistry extends Service {
   }
 
   async execute(input: ToolExecution): Promise<ToolExecutionResult> {
+    return this.runThroughPipeline(input, (name) => this.get(name))
+  }
+
+  /**
+   * 供 PTC 嵌套绑定等宿主机内部调度使用：绕过面向模型的 Root 屏蔽，但严格穿过完整 pre/execute/post/result 管线
+   */
+  async executeNative(input: ToolExecution): Promise<ToolExecutionResult> {
+    return this.runThroughPipeline(input, (name) => this.nativeGet(name))
+  }
+
+  private async runThroughPipeline(
+    input: ToolExecution,
+    resolveTool: (name: string) => ToolDefinition | undefined,
+  ): Promise<ToolExecutionResult> {
     const contexts: InboxMessage[] = []
     let concluded = false
 
@@ -268,7 +337,7 @@ export class ToolRegistry extends Service {
     }
 
     const defaultRunner = async (): Promise<ToolExecutionResult> => {
-      const tool = this.tools.get(exec.name)
+      const tool = resolveTool(exec.name)
       if (!tool) {
         return {
           content: `Error: Tool "${exec.name}" is not registered.`,

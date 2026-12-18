@@ -198,6 +198,24 @@ export interface SessionEventMap {
     senderName: string
     content: ContentBlock[]
   }
+
+  // Programmatic Tool Calling (PTC) 嵌套工具审计事件（log-only，不进入 deriveMessages 模型上下文）
+  'tool/ptc-dispatch-start': {
+    rootCallId: string
+    parentCallId: string
+    subCallId: string
+    name: string
+    arguments: Record<string, unknown>
+  }
+  'tool/ptc-dispatch': {
+    rootCallId: string
+    parentCallId: string
+    subCallId: string
+    name: string
+    arguments: Record<string, unknown>
+    content: string
+    isError: boolean
+  }
 }
 
 export type SessionEventType = keyof SessionEventMap

@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/wujingacross/mini-harness"><img src="https://img.shields.io/badge/GitHub-mini--harness-blue?logo=github" alt="GitHub"></a>
-  <a href="https://github.com/wujingacross/mini-harness/releases"><img src="https://img.shields.io/badge/Release-v1.8.0-green" alt="Release"></a>
+  <a href="https://github.com/wujingacross/mini-harness/releases"><img src="https://img.shields.io/badge/Release-v1.9.0-green" alt="Release"></a>
   <a href="https://github.com/wujingacross/mini-harness/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow" alt="License"></a>
   <a href="https://api.deepseek.com"><img src="https://img.shields.io/badge/LLM-DeepSeek--V3%20%7C%20DeepSeek--R1-4D6BFE" alt="DeepSeek"></a>
   <a href="https://zed.dev"><img src="https://img.shields.io/badge/Protocol-ACP%20(Zed%20Editor)-orange" alt="ACP"></a>
@@ -38,6 +38,8 @@ Mini Harness 将官方 Monorepo 中庞杂的 `@deepseek-ai/dsh-*` 多包体系�
 | `@deepseek-ai/dsh-subagent` / `tool-subagent` / `control` | [`src/subagent/`](src/subagent/) | 同进程 `spawn` / `fork` 协作树、非阻塞委派、`send_message` / `list_agents` / `wait_agent` / `interrupt_agent` |
 | `@deepseek-ai/dsh-tools` | [`src/tools/`](src/tools/) | 工具注册表、`isConcurrencySafe` 并发批调度与 `pre/post/result` 三段执行管线 |
 | `@deepseek-ai/dsh-fs` / `fs-local` / `fs-observation-policy` | [`src/fs/`](src/fs/) | 文件系统 `ctx.fs` 串行锁与 CAS 版本校验、会话级读取新鲜度防护 (`FS_NOT_OBSERVED` / `FS_STALE_VERSION`) |
+| `@deepseek-ai/dsh-ptc-runtime` / `ptc-runtime-node` | [`src/ptc-runtime/`](src/ptc-runtime/) | 类型擦除 `node:vm` TypeScript 沙箱、`inspect(...)` 输出账本与 `ToolCallError` |
+| `@deepseek-ai/dsh-tool-registry-ptc` / `native` | [`src/tool-registry-ptc/`](src/tool-registry-ptc/) | Root 注册表切换、`run_code` 入口、`tools:sdk` 声明生成与嵌套受控调度 |
 | `@deepseek-ai/dsh-tool-fs` / `tool-str-replace-editor` | [`src/tools/file.ts`](src/tools/file.ts) | `view_file` 切片查看、`replace_file_content` 精确局部替换、`write_to_file` |
 | `@deepseek-ai/dsh-tool-fs-search` | [`src/tools/search.ts`](src/tools/search.ts) | `find_by_name` Glob 文件查找、`grep_search` 正则代码检索 |
 | `@deepseek-ai/dsh-acp` | [`src/acp/`](src/acp/) | JSON-RPC 2.0 双工网关，连接 **Zed** 等现代 IDE 编辑器 |
@@ -219,6 +221,7 @@ pnpm run demo:web
 - [x] **Milestone 12 (v1.7.0)**: 多智能体协同委派架构（同进程 `spawn` / `fork` 激活树、非阻塞 `subagent` / `subagent_fork`、`send_message` / `list_agents` / `wait_agent` / `interrupt_agent` 与 Web 会话树可视化）
 - [x] **Milestone 13 (v1.8.0)**: 会话增量状态投影 Capability Seam（`ctx.sessionProjections`、`messages` / `inbox` / `plan` / `todos` / `approvalPolicy` / `subagentCatalog` 增量折叠、`checkpoint/restore`、SSE `session/projection` 推送与 Web `QueueDock`）
 - [x] **Hardening Sprint (M13.5)**: 核心底座与细节对齐加固（`isConcurrencySafe` 工具并发批调度、`ctx.fs` + `fsObservationPolicy`、`agent/turn-stopping` / `request-error` / `assistant/attempt`、`SubagentCapacity`、持久化投影 Checkpoint 恢复与 SSE `?sinceSeq=` 增量追帧）
+- [x] **Milestone 14 (v1.9.0)**: Programmatic Tool Calling (`ctx.ptcRuntime` + `run_code`)（Node VM TypeScript 类型擦除沙箱、Root Tool Registry 切换、确定性 `tools:sdk` 生成、嵌套并发/安全守卫与 Web 子调用可视化）
 
 ---
 
@@ -239,6 +242,7 @@ pnpm run demo:web
 * 📖 [Milestone 12 同进程多智能体树状协同实战指南](docs/12-milestone12-subagent-tree-guide.md)
 * 📖 [Milestone 13 会话增量状态投影 (SessionProjection) 实战指南](docs/13-milestone13-session-projection-guide.md)
 * 🔧 [Hardening Sprint (M13.5) 核心底座与细节对齐加固指南](docs/13.5-hardening-sprint-guide.md)
+* ⚙️ [Milestone 14 Programmatic Tool Calling (PTC / run_code) 实战指南](docs/14-milestone14-ptc-guide.md)
 * 🧭 [Mini Harness 核心架构演进路线图 (Architecture Roadmap)](docs/architecture-roadmap.md)
 
 ---

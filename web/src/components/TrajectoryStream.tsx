@@ -2,12 +2,21 @@ import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { useSession } from '../context/SessionContext'
 import { MarkdownView } from './MarkdownView'
 
+interface PtcSubDispatchItem {
+  subCallId: string
+  name: string
+  args: Record<string, unknown>
+  status: 'running' | 'completed' | 'failed'
+  result?: string
+}
+
 interface ToolCallItem {
   id: string
   name: string
   args: any
   status: 'running' | 'completed' | 'failed'
   result?: any
+  subDispatches?: PtcSubDispatchItem[]
 }
 
 interface TimelineItem {
@@ -181,6 +190,37 @@ export const TrajectoryStream: React.FC = () => {
         if (item) {
           item.status = evt.data.isError ? 'failed' : 'completed'
           item.result = evt.data.content
+        }
+      } else if (evt.type === 'tool/ptc-dispatch-start') {
+        const parent = toolMap.get(evt.data.parentCallId)
+        if (parent) {
+          if (!parent.subDispatches) parent.subDispatches = []
+          if (!parent.subDispatches.some((s) => s.subCallId === evt.data.subCallId)) {
+            parent.subDispatches.push({
+              subCallId: evt.data.subCallId,
+              name: evt.data.name,
+              args: evt.data.arguments || {},
+              status: 'running',
+            })
+          }
+        }
+      } else if (evt.type === 'tool/ptc-dispatch') {
+        const parent = toolMap.get(evt.data.parentCallId)
+        if (parent) {
+          if (!parent.subDispatches) parent.subDispatches = []
+          const existing = parent.subDispatches.find((s) => s.subCallId === evt.data.subCallId)
+          if (existing) {
+            existing.status = evt.data.isError ? 'failed' : 'completed'
+            existing.result = evt.data.content
+          } else {
+            parent.subDispatches.push({
+              subCallId: evt.data.subCallId,
+              name: evt.data.name,
+              args: evt.data.arguments || {},
+              status: evt.data.isError ? 'failed' : 'completed',
+              result: evt.data.content,
+            })
+          }
         }
       } else if (evt.type === 'assistant/message') {
         flushStreamingThink()
@@ -435,6 +475,11 @@ export const TrajectoryStream: React.FC = () => {
               icon = 'fa-hand'
               label = 'Interrupt'
               paramText = `中断 @${tool.args?.agent || 'agent'}`
+            } else if (tool.name === 'run_code') {
+              icon = 'fa-code'
+              label = 'Run Code'
+              const subCount = tool.subDispatches?.length ?? 0
+              paramText = `${tool.args?.description || 'TypeScript 编排执行'}${subCount > 0 ? ` · ${subCount} 次子调用` : ''}`
             }
 
             return (
@@ -476,14 +521,58 @@ export const TrajectoryStream: React.FC = () => {
 
                 {isExpanded && (
                   <div className="mt-1.5 ml-6 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono space-y-2 select-text">
-                    <div>
-                      <div className="text-[10px] font-sans font-semibold text-slate-500 uppercase tracking-wider mb-1">
-                        参数 (Arguments)
+                    {tool.name === 'run_code' && typeof tool.args?.code === 'string' ? (
+                      <div>
+                        <div className="text-[10px] font-sans font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                          脚本源码 (TypeScript)
+                        </div>
+                        <pre className="bg-slate-900 text-slate-100 p-2.5 rounded border border-slate-800 text-[11px] overflow-x-auto max-h-60 leading-relaxed whitespace-pre-wrap">
+                          {tool.args.code}
+                        </pre>
                       </div>
-                      <pre className="bg-white p-2 rounded border border-slate-200 text-[11px] text-slate-800 overflow-x-auto max-h-48 leading-relaxed whitespace-pre-wrap">
-                        {JSON.stringify(tool.args, null, 2)}
-                      </pre>
-                    </div>
+                    ) : (
+                      <div>
+                        <div className="text-[10px] font-sans font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                          参数 (Arguments)
+                        </div>
+                        <pre className="bg-white p-2 rounded border border-slate-200 text-[11px] text-slate-800 overflow-x-auto max-h-48 leading-relaxed whitespace-pre-wrap">
+                          {JSON.stringify(tool.args, null, 2)}
+                        </pre>
+                      </div>
+                    )}
+
+                    {tool.subDispatches && tool.subDispatches.length > 0 && (
+                      <div>
+                        <div className="text-[10px] font-sans font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                          嵌套子调用 ({tool.subDispatches.length})
+                        </div>
+                        <div className="space-y-1">
+                          {tool.subDispatches.map((sub) => (
+                            <div
+                              key={sub.subCallId}
+                              className="bg-white px-2.5 py-1.5 rounded border border-slate-200 flex items-center justify-between gap-2 text-[11px]"
+                            >
+                              <div className="truncate">
+                                <span className="text-slate-400 mr-1.5">{sub.subCallId.split(':ptc:')[1] ? `#${sub.subCallId.split(':ptc:')[1]}` : ''}</span>
+                                <span className="font-semibold text-slate-800">tools.{sub.name}</span>
+                                <span className="text-slate-500 ml-1.5">({JSON.stringify(sub.args)})</span>
+                              </div>
+                              <span
+                                className={
+                                  sub.status === 'running'
+                                    ? 'text-blue-500 shrink-0'
+                                    : sub.status === 'failed'
+                                      ? 'text-red-600 shrink-0'
+                                      : 'text-emerald-600 shrink-0'
+                                }
+                              >
+                                {sub.status === 'running' ? '运行中' : sub.status === 'failed' ? '失败' : '成功'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     <div>
                       <div className="text-[10px] font-sans font-semibold text-slate-500 uppercase tracking-wider mb-1">

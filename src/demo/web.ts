@@ -21,6 +21,8 @@ import ApprovalPlugin from '../approval/index.js'
 import InteractionPlugin from '../interaction/index.js'
 import SkillPlugin from '../skill/index.js'
 import SubagentPlugin from '../subagent/index.js'
+import NodePtcRuntime from '../ptc-runtime/index.js'
+import PtcToolRegistryPlugin from '../tool-registry-ptc/index.js'
 import { existsSync } from 'node:fs'
 import { execSync } from 'node:child_process'
 import WebServer from '../web/index.js'
@@ -76,6 +78,10 @@ async function main() {
   await ctx.plugin(ToolTodo)
   await ctx.plugin(SkillPlugin, { defaultCwd: process.cwd() })
   await ctx.plugin(SubagentPlugin, { maxDepth: 2 })
+  await ctx.plugin(NodePtcRuntime, { cwd: process.cwd() })
+  if (process.env.ENABLE_PTC === '1' || process.argv.includes('--ptc')) {
+    await ctx.plugin(PtcToolRegistryPlugin)
+  }
 
   // 3. 注册系统提示词
   ctx.systemPrompt.section({

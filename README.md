@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/wujingacross/mini-harness"><img src="https://img.shields.io/badge/GitHub-mini--harness-blue?logo=github" alt="GitHub"></a>
-  <a href="https://github.com/wujingacross/mini-harness/releases"><img src="https://img.shields.io/badge/Release-v1.8.0-green" alt="Release"></a>
+  <a href="https://github.com/wujingacross/mini-harness/releases"><img src="https://img.shields.io/badge/Release-v1.9.0-green" alt="Release"></a>
   <a href="https://github.com/wujingacross/mini-harness/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow" alt="License"></a>
   <a href="https://api.deepseek.com"><img src="https://img.shields.io/badge/LLM-DeepSeek--V3%20%7C%20DeepSeek--R1-4D6BFE" alt="DeepSeek"></a>
   <a href="https://zed.dev"><img src="https://img.shields.io/badge/Protocol-ACP%20(Zed%20Editor)-orange" alt="ACP"></a>
@@ -36,6 +36,8 @@ Mini Harness maps the multi-package complexity of official `@deepseek-ai/dsh-*` 
 | `@deepseek-ai/dsh-subagent` / `tool-subagent` / `control` | [`src/subagent/`](src/subagent/) | In-process `spawn` / `fork` activation tree, non-blocking delegation, `send_message`, `list_agents`, `wait_agent` & `interrupt_agent` |
 | `@deepseek-ai/dsh-tools` | [`src/tools/`](src/tools/) | Tool registry, `isConcurrencySafe` batch scheduler & `pre/post/result` execution hooks |
 | `@deepseek-ai/dsh-fs` / `fs-local` / `fs-observation-policy` | [`src/fs/`](src/fs/) | `ctx.fs` per-target serialized locking, CAS version guards & `FS_NOT_OBSERVED` / `FS_STALE_VERSION` protection |
+| `@deepseek-ai/dsh-ptc-runtime` / `ptc-runtime-node` | [`src/ptc-runtime/`](src/ptc-runtime/) | Type-stripped `node:vm` TypeScript sandbox, `inspect(...)` bounded output & `ToolCallError` |
+| `@deepseek-ai/dsh-tool-registry-ptc` / `native` | [`src/tool-registry-ptc/`](src/tool-registry-ptc/) | Root registry switching, `run_code` entry, deterministic `tools:sdk` codegen & nested scheduling |
 | `@deepseek-ai/dsh-tool-fs` / `tool-str-replace-editor` | [`src/tools/file.ts`](src/tools/file.ts) | `view_file` line slicing, `replace_file_content` surgical editing, `write_to_file` |
 | `@deepseek-ai/dsh-tool-fs-search` | [`src/tools/search.ts`](src/tools/search.ts) | `find_by_name` glob search, `grep_search` regex code search |
 | `@deepseek-ai/dsh-acp` | [`src/acp/`](src/acp/) | JSON-RPC 2.0 stdio gateway connecting **Zed** & ACP editors |
@@ -211,6 +213,7 @@ pnpm run demo:web
 - [x] **Milestone 12 (v1.7.0)**: Subagent & Multi-Agent Task Delegation (In-process `spawn` / `fork` activation tree, non-blocking `subagent` / `subagent_fork`, `send_message` / `list_agents` / `wait_agent` / `interrupt_agent` & Web session tree)
 - [x] **Milestone 13 (v1.8.0)**: Incremental Session Projection Capability Seam (`ctx.sessionProjections`, incremental `messages` / `inbox` / `plan` / `todos` / `approvalPolicy` / `subagentCatalog`, checkpoints, SSE `session/projection` pushes & Web `QueueDock`)
 - [x] **Hardening Sprint (M13.5)**: Core Infrastructure Alignment & Hardening (`isConcurrencySafe` parallel tool batching, `ctx.fs` + `fsObservationPolicy`, `agent/turn-stopping` / `request-error` / `assistant/attempt`, `SubagentCapacity`, persistence projection checkpoints & SSE `?sinceSeq=` replay)
+- [x] **Milestone 14 (v1.9.0)**: Programmatic Tool Calling (`ctx.ptcRuntime` + `run_code`) (Node VM type-stripped TypeScript sandbox, Root Tool Registry switching, deterministic `tools:sdk` codegen, nested concurrency/guards & Web sub-dispatch cards)
 
 ---
 
@@ -230,6 +233,7 @@ pnpm run demo:web
 * 📖 [Milestone 12 In-Process Subagent Tree & Control Guide](docs/12-milestone12-subagent-tree-guide.md)
 * 📖 [Milestone 13 Incremental Session Projection Seam Guide](docs/13-milestone13-session-projection-guide.md)
 * 🔧 [Hardening Sprint (M13.5) Core Infrastructure Alignment & Hardening Guide](docs/13.5-hardening-sprint-guide.md)
+* ⚙️ [Milestone 14 Programmatic Tool Calling (PTC / run_code) Guide](docs/14-milestone14-ptc-guide.md)
 * 🧭 [Architecture Evolution Roadmap (Architecture Roadmap)](docs/architecture-roadmap.md)
 
 ---
