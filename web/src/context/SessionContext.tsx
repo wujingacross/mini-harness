@@ -108,6 +108,11 @@ export interface SkillSummaryItem {
   }
 }
 
+export type QueueAction =
+  | { kind: 'edit'; text: string }
+  | { kind: 'remove' }
+  | { kind: 'steer' }
+
 interface SessionContextType {
   sessions: SessionHeader[]
   currentSessionId: string | null
@@ -129,9 +134,11 @@ interface SessionContextType {
   switchSession: (sessionId: string) => Promise<void>
   createSession: () => Promise<void>
   deleteSession: (sessionId: string) => Promise<void>
-  sendPrompt: (text: string, model?: string) => Promise<void>
+  sendPrompt: (text: string, model?: string, mode?: 'queue' | 'steer') => Promise<void>
   cancel: () => Promise<void>
   steer: (message: string) => Promise<void>
+  updateQueue: (itemId: string, action: QueueAction) => Promise<boolean>
+  steerAllQueued: () => Promise<boolean>
   togglePlanMode: (active: boolean) => Promise<void>
   approvePlan: () => Promise<void>
   decideApproval: (requestId: string, outcome: 'allowed-once' | 'rejected' | 'cancelled') => Promise<void>
@@ -397,7 +404,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   )
 
   const sendPrompt = useCallback(
-    async (text: string, model?: string) => {
+    async (text: string, model?: string, mode: 'queue' | 'steer' = 'queue') => {
       let targetSessionId = currentSessionId
       if (!targetSessionId) {
         const res = await fetch('/api/sessions', { method: 'POST' })
@@ -456,7 +463,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const res = await fetch(`/api/sessions/${targetSessionId}/prompt`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt: text, model: effectiveModel }),
+          body: JSON.stringify({ prompt: text, model: effectiveModel, mode }),
         })
         if (res.ok) {
           const data = await res.json()
@@ -491,6 +498,37 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       })
     } catch (err) {
       console.error('Failed to steer:', err)
+    }
+  }, [currentSessionId])
+
+  const updateQueue = useCallback(
+    async (itemId: string, action: QueueAction): Promise<boolean> => {
+      if (!currentSessionId) return false
+      try {
+        const res = await fetch(`/api/sessions/${currentSessionId}/queue`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ itemId, action }),
+        })
+        return res.ok
+      } catch (err) {
+        console.error('Failed to update queue:', err)
+        return false
+      }
+    },
+    [currentSessionId],
+  )
+
+  const steerAllQueued = useCallback(async (): Promise<boolean> => {
+    if (!currentSessionId) return false
+    try {
+      const res = await fetch(`/api/sessions/${currentSessionId}/queue/steer-all`, {
+        method: 'POST',
+      })
+      return res.ok
+    } catch (err) {
+      console.error('Failed to steer queued messages:', err)
+      return false
     }
   }, [currentSessionId])
 
@@ -712,6 +750,8 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         sendPrompt,
         cancel,
         steer,
+        updateQueue,
+        steerAllQueued,
         togglePlanMode,
         approvePlan,
         decideApproval,

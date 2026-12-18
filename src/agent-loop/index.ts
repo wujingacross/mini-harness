@@ -136,7 +136,6 @@ export class ReactLoopAgent implements Agent {
             content: [{ type: 'text', text: notice }],
             source: 'system',
           })
-          this.ctx.emit('session/event', this.session, this.session.events[this.session.events.length - 1])
         }
         return
       }
@@ -151,7 +150,6 @@ export class ReactLoopAgent implements Agent {
             content: [{ type: 'text', text: notice }],
             source: 'system',
           })
-          this.ctx.emit('session/event', this.session, this.session.events[this.session.events.length - 1])
         }
         return
       }
@@ -569,7 +567,6 @@ export class ReactLoopAgent implements Agent {
         content: [{ type: 'text', text: `⚠️ 已达到单轮执行步数上限 (${maxSteps} 步)。若任务尚未完成，请发送“继续”让智能体承接后续步骤。` }],
         source: 'system',
       })
-      this.ctx.emit('session/event', this.session, this.session.events[this.session.events.length - 1])
     }
 
     this.session.append('turn/end', { turn, reason: endReason })

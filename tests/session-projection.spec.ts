@@ -267,4 +267,27 @@ describe('Milestone 13: Session Projection Capability Seam', () => {
       ctx.webServer.stop()
     }
   })
+
+  it('handles legacy seeded sessions with duplicate or non-monotonic seq across repeated snapshots and appends', () => {
+    const handle = ctx.sessionProjections.register(planProjectionDefinition)
+    const legacyEvents: any[] = [
+      { type: 'plan/mode', seq: 0, time: 1, data: { active: true, reason: 'user_command' } },
+      { type: 'context/message', seq: 1, time: 2, data: { content: [{ type: 'text', text: 'Plan mode on.' }], source: 'system' } },
+      { type: 'context/message', seq: 1, time: 2, data: { content: [{ type: 'text', text: 'Plan mode on.' }], source: 'system' } },
+      { type: 'plan/mode', seq: 0, time: 3, data: { active: false, reason: 'plan_off' } },
+    ]
+    const session = ctx.sessions.create('ses_legacy_seq', legacyEvents)
+
+    // Repeated snapshots must not throw "cannot advance across missing seq"
+    const snap1 = ctx.sessionProjections.snapshot(session)
+    const snap2 = ctx.sessionProjections.snapshot(session)
+    expect(snap1.values.plan).toEqual({ active: false, pending: false })
+    expect(snap2.values.plan).toEqual({ active: false, pending: false })
+    expect(handle.stateOf(session)).toEqual({ active: false, pending: false })
+
+    // Subsequent append still advances cleanly
+    session.append('plan/mode', { active: true, reason: 'user_command' })
+    const snap3 = ctx.sessionProjections.snapshot(session)
+    expect(snap3.values.plan).toEqual({ active: true, pending: false })
+  })
 })

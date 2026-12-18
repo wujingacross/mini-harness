@@ -248,4 +248,123 @@ describe('Milestone 7: Web UI Server & Dashboard', () => {
     expect(optionsRes.status).toBe(204)
     expect(optionsRes.headers.get('access-control-allow-methods')).toContain('DELETE')
   })
+
+  it('supports editing, removing, and steering queued inbox items plus direct steer mode while running', async () => {
+    const { ctx, serverUrl } = await startTestServer()
+
+    // Register a deterministic pause gate inside echo tool when text === 'hold'
+    let releaseHold!: () => void
+    let enteredHold!: () => void
+    const holdStarted = new Promise<void>((resolve) => {
+      enteredHold = resolve
+    })
+    const holdGate = new Promise<void>((resolve) => {
+      releaseHold = resolve
+    })
+
+    ctx.tools.register({
+      name: 'echo',
+      description: 'echoes with optional hold gate',
+      parameters: { type: 'object', properties: { message: { type: 'string' }, text: { type: 'string' } } },
+      execute: async (args: any) => {
+        const val = String(args.message || args.text || '')
+        if (val === 'hold') {
+          enteredHold()
+          await holdGate
+        }
+        return `ECHO: ${val}`
+      },
+    })
+
+    const createRes = await fetch(`${serverUrl}/api/sessions`, { method: 'POST' })
+    const { sessionId } = await createRes.json()
+
+    // Start running turn (will pause inside echo tool on 'hold')
+    await fetch(`${serverUrl}/api/sessions/${sessionId}/prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'echo hold' }),
+    })
+    await holdStarted // wait until tool execution is actively paused mid-turn
+
+    // 1. Enqueue two next-turn items and one direct steer item
+    await fetch(`${serverUrl}/api/sessions/${sessionId}/prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'first queued' }),
+    })
+    await fetch(`${serverUrl}/api/sessions/${sessionId}/prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'second queued' }),
+    })
+    const directSteerRes = await fetch(`${serverUrl}/api/sessions/${sessionId}/prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'direct steer prompt', mode: 'steer' }),
+    })
+    expect((await directSteerRes.json()).mode).toBe('steer')
+
+    const agent = ctx.webServer['activeAgents'].get(sessionId)!
+    expect(agent.status).toBe('running')
+    expect(agent.inbox.nextTurn).toHaveLength(2)
+    expect(agent.inbox.nextStep).toHaveLength(1)
+
+    const firstId = agent.inbox.nextTurn[0]!.id
+    const secondId = agent.inbox.nextTurn[1]!.id
+
+    // 2. Edit first queued item
+    const editRes = await fetch(`${serverUrl}/api/sessions/${sessionId}/queue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ itemId: firstId, action: { kind: 'edit', text: 'first edited' } }),
+    })
+    expect(editRes.status).toBe(200)
+    expect((agent.inbox.nextTurn[0]!.content[0] as any).text).toBe('first edited')
+
+    // 3. Remove second queued item
+    const removeRes = await fetch(`${serverUrl}/api/sessions/${sessionId}/queue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ itemId: secondId, action: { kind: 'remove' } }),
+    })
+    expect(removeRes.status).toBe(200)
+    expect(agent.inbox.nextTurn).toHaveLength(1)
+
+    // 4. Steer remaining queued item (promotes from next-turn to next-step)
+    const steerItemRes = await fetch(`${serverUrl}/api/sessions/${sessionId}/queue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ itemId: firstId, action: { kind: 'steer' } }),
+    })
+    expect(steerItemRes.status).toBe(200)
+    expect(agent.inbox.nextTurn).toHaveLength(0)
+    expect(agent.inbox.nextStep).toHaveLength(2)
+
+    // 5. Enqueue one more and promote via steer-all
+    await fetch(`${serverUrl}/api/sessions/${sessionId}/prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'queued for steer-all' }),
+    })
+    const steerAllRes = await fetch(`${serverUrl}/api/sessions/${sessionId}/queue/steer-all`, {
+      method: 'POST',
+    })
+    expect(steerAllRes.status).toBe(200)
+    expect(await steerAllRes.json()).toMatchObject({ accepted: true, count: 1 })
+    expect(agent.inbox.nextTurn).toHaveLength(0)
+    expect(agent.inbox.nextStep).toHaveLength(3)
+
+    // Release gate and wait for completion
+    releaseHold()
+    await agent.whenIdle()
+
+    // Check 409 when steering after idle
+    const detailRes = await fetch(`${serverUrl}/api/sessions/${sessionId}`)
+    const detail = await detailRes.json()
+    const texts = detail.events
+      .filter((e: any) => e.type === 'user/message' || e.type === 'steering/message')
+      .map((e: any) => e.data.content?.[0]?.text)
+    expect(texts).toEqual(['echo hold', 'direct steer prompt', 'first edited', 'queued for steer-all'])
+  })
 })

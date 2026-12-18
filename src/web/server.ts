@@ -196,6 +196,24 @@ export class WebServer extends Service {
     }
   }
 
+  private async ensureSessionLoaded(sessionId: string) {
+    let session = this.ctx.sessions.get(sessionId)
+    if (!session) {
+      const persistence = this.ctx.get('sessionPersistence') as SessionPersistenceService | undefined
+      if (persistence) {
+        try {
+          const loaded = await persistence.load(sessionId)
+          if (loaded) {
+            session = this.ctx.sessions.create(sessionId, loaded.events, loaded.header)
+          }
+        } catch {
+          return undefined
+        }
+      }
+    }
+    return session
+  }
+
   private getOrCreateAgent(sessionId: string, model?: string): Agent {
     let agent = this.activeAgents.get(sessionId)
     const effectiveModel = model || this.defaultModel
@@ -321,13 +339,7 @@ export class WebServer extends Service {
       const allIds = Array.from(new Set([...activeIds, ...headerMap.keys()]))
       const sessionList = await Promise.all(
         allIds.map(async (id) => {
-          let ses = this.ctx.sessions.get(id)
-          if (!ses && persistence) {
-            const loaded = await persistence.load(id)
-            if (loaded) {
-              ses = this.ctx.sessions.create(id, loaded.events, loaded.header)
-            }
-          }
+          const ses = await this.ensureSessionLoaded(id)
 
           let title = ''
           if (ses) {
@@ -413,17 +425,7 @@ export class WebServer extends Service {
     const sessionMatch = pathname.match(/^\/api\/sessions\/([^/]+)$/)
     if (sessionMatch && method === 'GET') {
       const sessionId = sessionMatch[1]!
-      let session = this.ctx.sessions.get(sessionId)
-
-      if (!session) {
-        const persistence = this.ctx.get('sessionPersistence') as SessionPersistenceService | undefined
-        if (persistence) {
-          const loaded = await persistence.load(sessionId)
-          if (loaded) {
-            session = this.ctx.sessions.create(sessionId, loaded.events, loaded.header)
-          }
-        }
-      }
+      const session = await this.ensureSessionLoaded(sessionId)
 
       if (!session) {
         res.writeHead(404, { 'Content-Type': 'application/json' })
@@ -483,16 +485,7 @@ export class WebServer extends Service {
     const projMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/projections$/)
     if (projMatch && method === 'GET') {
       const sessionId = projMatch[1]!
-      let session = this.ctx.sessions.get(sessionId)
-      if (!session) {
-        const persistence = this.ctx.get('sessionPersistence') as SessionPersistenceService | undefined
-        if (persistence) {
-          const loaded = await persistence.load(sessionId)
-          if (loaded) {
-            session = this.ctx.sessions.create(sessionId, loaded.events, loaded.header)
-          }
-        }
-      }
+      const session = await this.ensureSessionLoaded(sessionId)
       if (!session) {
         res.writeHead(404, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ error: `Session "${sessionId}" not found` }))
@@ -547,6 +540,7 @@ export class WebServer extends Service {
       const body = await this.parseJsonBody(req)
       const prompt = body.prompt
       const model = body.model
+      const mode = body.mode === 'steer' ? 'steer' : 'queue'
 
       if (!prompt) {
         res.writeHead(400, { 'Content-Type': 'application/json' })
@@ -555,13 +549,18 @@ export class WebServer extends Service {
       }
 
       const agent = this.getOrCreateAgent(sessionId, model)
-      agent.send(prompt)
+      if (mode === 'steer' && agent.status === 'running') {
+        agent.steer(prompt)
+      } else {
+        agent.send(prompt)
+      }
 
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({
         status: 'accepted',
         sessionId,
         model,
+        mode,
         running: agent.status === 'running',
       }))
       return
@@ -585,12 +584,120 @@ export class WebServer extends Service {
     if (steerMatch && method === 'POST') {
       const sessionId = steerMatch[1]!
       const body = await this.parseJsonBody(req)
-      const agent = this.activeAgents.get(sessionId)
-      if (agent && body.message) {
+      const session = await this.ensureSessionLoaded(sessionId)
+      if (!session) {
+        res.writeHead(404, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: `Session "${sessionId}" not found` }))
+        return
+      }
+      const agent = this.getOrCreateAgent(sessionId, body.model)
+      if (body.message) {
         agent.steer(body.message)
       }
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ status: 'steered', sessionId }))
+      return
+    }
+
+    // POST /api/sessions/:id/queue/steer-all - Promote all queued next-turn items to next-step
+    const steerAllMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/queue\/steer-all$/)
+    if (steerAllMatch && method === 'POST') {
+      const sessionId = steerAllMatch[1]!
+      const session = await this.ensureSessionLoaded(sessionId)
+      if (!session) {
+        res.writeHead(404, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: `Session "${sessionId}" not found` }))
+        return
+      }
+      const agent = this.getOrCreateAgent(sessionId)
+      if (agent.status !== 'running') {
+        res.writeHead(409, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'current turn no longer accepts steering' }))
+        return
+      }
+      const items = [...agent.inbox.nextTurn]
+      for (const message of items) {
+        agent.inbox.remove(message.id)
+        agent.steer(message)
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ accepted: true, count: items.length, sessionId }))
+      return
+    }
+
+    // POST /api/sessions/:id/queue - Edit, remove, or steer one queued inbox item
+    const queueMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/queue$/)
+    if (queueMatch && method === 'POST') {
+      const sessionId = queueMatch[1]!
+      const session = await this.ensureSessionLoaded(sessionId)
+      if (!session) {
+        res.writeHead(404, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: `Session "${sessionId}" not found` }))
+        return
+      }
+      const body = await this.parseJsonBody(req)
+      const itemId = typeof body.itemId === 'string' ? body.itemId : ''
+      const action = body.action as
+        | { kind: 'edit'; text?: string }
+        | { kind: 'remove' }
+        | { kind: 'steer' }
+        | undefined
+
+      if (!itemId || !action || typeof action.kind !== 'string') {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'Invalid queue mutation payload' }))
+        return
+      }
+
+      const agent = this.getOrCreateAgent(sessionId)
+      const nextTurnItem = agent.inbox.nextTurn.find((m) => m.id === itemId)
+      const nextStepItem = agent.inbox.nextStep.find((m) => m.id === itemId)
+      const located = nextTurnItem
+        ? { target: 'next-turn' as const, message: nextTurnItem }
+        : nextStepItem
+          ? { target: 'next-step' as const, message: nextStepItem }
+          : undefined
+
+      if (!located) {
+        res.writeHead(404, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'queued item is no longer pending' }))
+        return
+      }
+
+      switch (action.kind) {
+        case 'edit': {
+          const nextText = typeof action.text === 'string' ? action.text.trim() : ''
+          if (!nextText) {
+            res.writeHead(400, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'queue edit content must include non-whitespace text' }))
+            return
+          }
+          agent.inbox.replace(itemId, {
+            ...located.message,
+            content: [{ type: 'text', text: nextText }],
+          })
+          break
+        }
+        case 'remove':
+          agent.inbox.remove(itemId)
+          break
+        case 'steer':
+          if (located.target !== 'next-turn' || agent.status !== 'running') {
+            res.writeHead(409, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'current turn no longer accepts steering' }))
+            return
+          }
+          agent.inbox.remove(itemId)
+          agent.steer(located.message)
+          break
+        default:
+          res.writeHead(400, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ error: `Unsupported queue action: ${String((action as any).kind)}` }))
+          return
+      }
+
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ accepted: true, sessionId }))
       return
     }
 

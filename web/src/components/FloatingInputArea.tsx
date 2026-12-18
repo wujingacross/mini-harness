@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { useSession, STORAGE_KEY_SELECTED_MODEL, STORAGE_KEY_CUSTOM_MODELS } from '../context/SessionContext'
+import { QueueDock } from './QueueDock'
 
 const DEFAULT_MODELS = [
   'deepseek-chat',
@@ -12,7 +13,7 @@ export const FloatingInputArea: React.FC = () => {
   const {
     sendPrompt,
     cancel,
-    steer,
+    steerAllQueued,
     isRunning,
     telemetry,
     selectedModel,
@@ -71,25 +72,27 @@ export const FloatingInputArea: React.FC = () => {
       .catch(() => {})
   }, [setSelectedModel])
 
-  const handleSubmit = () => {
+  const handleSubmit = (mode: 'queue' | 'steer' = 'queue') => {
     const trimmed = text.trim()
     if (!trimmed) return
     setText('')
-    sendPrompt(trimmed, selectedModel)
+    void sendPrompt(trimmed, selectedModel, mode)
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key !== 'Enter' || e.shiftKey) return
+    const isSteerCombo = e.metaKey || e.ctrlKey
+    if (isSteerCombo) {
       e.preventDefault()
-      handleSubmit()
+      if (text.trim()) {
+        handleSubmit('steer')
+      } else if (isRunning && (inboxState?.['next-turn']?.length || 0) > 0) {
+        void steerAllQueued()
+      }
+      return
     }
-  }
-
-  const handleSteerClick = () => {
-    const msg = window.prompt('输入中途纠偏指令 (Steering):')
-    if (msg?.trim()) {
-      steer(msg.trim())
-    }
+    e.preventDefault()
+    handleSubmit('queue')
   }
 
   const handleSelectModel = (m: string) => {
@@ -117,54 +120,20 @@ export const FloatingInputArea: React.FC = () => {
     }
   }
 
-  const totalQueued = (inboxState?.['next-turn']?.length || 0) + (inboxState?.['next-step']?.length || 0)
+  const hasDraft = text.trim().length > 0
+  const queuedTurnCount = inboxState?.['next-turn']?.length || 0
+  const placeholderText = planState.active
+    ? '描述你的任务以生成计划'
+    : isRunning && queuedTurnCount > 0
+      ? '继续输入排队发送，或 Cmd/Ctrl+Enter 插话发送全部排队消息'
+      : isRunning
+        ? '运行中：Enter 排队发送，Cmd/Ctrl+Enter 插话发送'
+        : '发消息或创建任务, / 调用指令（如 /plan, /compact）'
 
   return (
     <div className="shrink-0 p-4 max-w-3xl w-full mx-auto select-none">
-      {/* Persistent Inbox QueueDock (next-turn / next-step) */}
-      {totalQueued > 0 && (
-        <div className="mb-2 px-3 py-2 rounded-xl bg-cyan-50/90 border border-cyan-200/80 text-xs flex flex-col gap-1.5 shadow-sm">
-          <div className="flex items-center justify-between text-[11px] font-medium text-cyan-800">
-            <span className="flex items-center gap-1.5">
-              <i className="fa-solid fa-inbox text-cyan-600"></i>
-              <span>持久化收件箱队列 (Inbox Queue)</span>
-            </span>
-            <span className="font-mono text-[10px] text-cyan-600">
-              next-turn: {inboxState['next-turn'].length} · next-step: {inboxState['next-step'].length}
-            </span>
-          </div>
-          <div className="flex flex-col gap-1 max-h-24 overflow-y-auto">
-            {inboxState['next-step'].map((item) => {
-              const preview = item.content?.map((b) => b.text || '').join(' ').trim() || '(next-step)'
-              return (
-                <div
-                  key={item.id}
-                  className="flex items-center gap-2 bg-white/80 rounded-md px-2 py-1 border border-cyan-100 text-[11px] text-slate-700"
-                >
-                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 font-mono text-[9px] shrink-0">
-                    next-step
-                  </span>
-                  <span className="truncate flex-1">{preview}</span>
-                </div>
-              )
-            })}
-            {inboxState['next-turn'].map((item) => {
-              const preview = item.content?.map((b) => b.text || '').join(' ').trim() || '(queued prompt)'
-              return (
-                <div
-                  key={item.id}
-                  className="flex items-center gap-2 bg-white/80 rounded-md px-2 py-1 border border-cyan-100 text-[11px] text-slate-700"
-                >
-                  <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 font-mono text-[9px] shrink-0">
-                    next-turn
-                  </span>
-                  <span className="truncate flex-1">{preview}</span>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )}
+      {/* Persistent Inbox QueueDock (aligned with official QueueDock) */}
+      <QueueDock />
 
       {/* Floating Input Card */}
       <div className="floating-input-card p-3 flex flex-col space-y-2 bg-white">
@@ -173,7 +142,7 @@ export const FloatingInputArea: React.FC = () => {
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={planState.active ? '描述你的任务以生成计划' : '发消息或创建任务, / 调用指令（如 /plan, /compact）'}
+          placeholder={placeholderText}
           className="w-full bg-transparent px-2 py-1 text-sm text-slate-800 placeholder-slate-400 resize-none focus:outline-none leading-relaxed select-text"
         />
 
@@ -383,31 +352,58 @@ export const FloatingInputArea: React.FC = () => {
               </div>
             )}
 
-            <button
-              onClick={handleSteerClick}
-              className="w-7 h-7 rounded-full hover:bg-slate-100 text-slate-500 flex items-center justify-center transition cursor-pointer"
-              title="中途纠偏 (Steering)"
-            >
-              <i className="fa-solid fa-rotate text-xs"></i>
-            </button>
+            {isRunning && hasDraft && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleSubmit('steer')}
+                  title="插话发送：当前步完成后立即注入 (Cmd/Ctrl+Enter)"
+                  className="px-2 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition text-[11px] font-medium flex items-center gap-1 cursor-pointer"
+                >
+                  <i className="fa-solid fa-paper-plane text-[10px]" />
+                  <span>插话</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={cancel}
+                  title="停止生成"
+                  className="w-7 h-7 rounded-full bg-slate-900 hover:bg-slate-800 text-white flex items-center justify-center transition shadow-xs cursor-pointer"
+                >
+                  <i className="fa-solid fa-stop text-[10px]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSubmit('queue')}
+                  title="排队发送 (Enter)"
+                  className="w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center transition shadow-sm cursor-pointer"
+                >
+                  <i className="fa-solid fa-layer-group text-[11px]" />
+                </button>
+              </>
+            )}
 
-            {isRunning && (
+            {isRunning && !hasDraft && (
               <button
+                type="button"
                 onClick={cancel}
-                className="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-md border border-red-200 transition text-[11px] font-medium cursor-pointer"
+                title="停止生成"
+                className="w-7 h-7 rounded-full bg-slate-900 hover:bg-slate-800 text-white flex items-center justify-center transition shadow-xs cursor-pointer"
               >
-                停止
+                <i className="fa-solid fa-stop text-[10px]" />
               </button>
             )}
 
-            <button
-              onClick={handleSubmit}
-              disabled={!text.trim()}
-              title={isRunning ? '加入 next-turn 排队发送' : '发送消息'}
-              className="w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center transition shadow-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <i className={isRunning ? 'fa-solid fa-layer-group text-[11px]' : 'fa-solid fa-arrow-up text-xs'}></i>
-            </button>
+            {!isRunning && (
+              <button
+                type="button"
+                onClick={() => handleSubmit('queue')}
+                disabled={!hasDraft}
+                title="发送消息 (Enter)"
+                className="w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center transition shadow-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <i className="fa-solid fa-arrow-up text-xs" />
+              </button>
+            )}
           </div>
         </div>
       </div>

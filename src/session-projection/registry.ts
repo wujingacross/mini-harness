@@ -35,6 +35,8 @@ interface UnitCell {
   state: unknown
   /** 已折叠到的最新事件序号；空日志为 -1 */
   observedSeq: number
+  /** 已折叠到的事件数组长度（兼容历史日志存在重复或非连续 seq 的场景） */
+  observedCount: number
   /** `[previousView, currentView]`：借助 `Object.is` 抑制未实际变化的视图推送 */
   readonly views: [unknown, unknown]
 }
@@ -76,6 +78,7 @@ export class SessionProjectionRegistry extends Service {
         registration.cells.set(session, {
           state: registration.def.init(session.header),
           observedSeq: -1,
+          observedCount: 0,
           views: [undefined, undefined],
         })
       }
@@ -350,6 +353,7 @@ export class SessionProjectionRegistry extends Service {
       registration.cells.set(session, {
         state: structuredClone(row.val),
         observedSeq: row.seq,
+        observedCount: row.seq === endSeq ? session.events.length : Math.max(row.seq + 1, 0),
         views: [undefined, undefined],
       })
     }
@@ -368,6 +372,7 @@ export class SessionProjectionRegistry extends Service {
     return {
       state,
       observedSeq: events.at(-1)?.seq ?? -1,
+      observedCount: events.length,
       views: [undefined, undefined],
     }
   }
@@ -377,8 +382,8 @@ export class SessionProjectionRegistry extends Service {
     if (!cell) {
       cell = this.buildCell(registration.def, session.header, session.events)
       registration.cells.set(session, cell)
-    } else {
-      this.advanceCell(registration.def, cell, session, session.seq - 1)
+    } else if (cell.observedCount < session.events.length) {
+      this.advanceCell(registration.def, cell, session, session.events.length)
     }
     return cell
   }
@@ -387,15 +392,15 @@ export class SessionProjectionRegistry extends Service {
     def: ErasedDefinition,
     cell: UnitCell,
     session: Session,
-    throughSeq: number,
+    throughCount: number,
   ): void {
-    if (cell.observedSeq >= throughSeq) return
+    if (cell.observedCount >= throughCount) return
     const events = session.events
-    for (let seq = cell.observedSeq + 1; seq <= throughSeq; seq++) {
-      const event = events[seq]
-      if (!event || event.seq !== seq) {
+    for (let idx = cell.observedCount; idx < throughCount; idx++) {
+      const event = events[idx]
+      if (!event) {
         throw new Error(
-          `session projection "${def.key}" cannot advance across missing seq ${seq}`,
+          `session projection "${def.key}" cannot advance across missing event at index ${idx}`,
         )
       }
       const next = def.apply(cell.state, event)
@@ -404,29 +409,30 @@ export class SessionProjectionRegistry extends Service {
         cell.views[1] = undefined
       }
       cell.state = next
-      cell.observedSeq = seq
+      cell.observedSeq = event.seq
+      cell.observedCount = idx + 1
     }
   }
 
   private drive(session: Session, event: SessionEvent): void {
     const observed = this.listeners.size > 0 || this.eventListeners.size > 0
     const changes: { key: ClientProjectionKey; val: unknown }[] = []
+    const eventIndex = session.events.lastIndexOf(event)
 
     try {
       for (const registration of this.registrations.values()) {
         if (registration.refs === 0) continue
         let cell = registration.cells.get(session)
-        if (cell && cell.observedSeq >= event.seq) continue
+        if (cell && eventIndex >= 0 && cell.observedCount > eventIndex) continue
+        if (cell && eventIndex < 0 && cell.observedSeq >= event.seq) continue
 
         if (!cell) {
-          cell = this.buildCell(
-            registration.def,
-            session.header,
-            session.events.slice(0, event.seq),
-          )
+          const prefix = eventIndex >= 0 ? session.events.slice(0, eventIndex) : session.events.slice(0, event.seq)
+          cell = this.buildCell(registration.def, session.header, prefix)
           registration.cells.set(session, cell)
         } else {
-          this.advanceCell(registration.def, cell, session, event.seq - 1)
+          const prefixCount = eventIndex >= 0 ? eventIndex : cell.observedCount
+          this.advanceCell(registration.def, cell, session, prefixCount)
         }
 
         const prevState = cell.state
@@ -434,6 +440,7 @@ export class SessionProjectionRegistry extends Service {
         const changed = !Object.is(nextState, prevState)
         cell.state = nextState
         cell.observedSeq = event.seq
+        cell.observedCount = eventIndex >= 0 ? eventIndex + 1 : cell.observedCount + 1
 
         const wire = registration.def.wire
         if (changed && wire) {

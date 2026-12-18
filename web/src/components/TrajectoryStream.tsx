@@ -14,6 +14,7 @@ interface TimelineItem {
   kind: 'user' | 'think' | 'tool' | 'text' | 'error' | 'compaction' | 'system'
   id: string
   content?: string
+  isSteering?: boolean
   tool?: ToolCallItem
   compactionData?: {
     compactionId: string
@@ -126,7 +127,7 @@ export const TrajectoryStream: React.FC = () => {
     }
 
     for (const evt of events) {
-      if (evt.type === 'user/message') {
+      if (evt.type === 'user/message' || evt.type === 'steering/message') {
         flushStreamingThink()
         flushStreamingText()
 
@@ -139,7 +140,12 @@ export const TrajectoryStream: React.FC = () => {
           userText = evt.data.content.text
         }
 
-        list.push({ kind: 'user', id: `user_${list.length}`, content: userText })
+        list.push({
+          kind: 'user',
+          id: `user_${list.length}`,
+          content: userText,
+          isSteering: evt.type === 'steering/message',
+        })
       } else if (evt.type === 'assistant/chunk') {
         const key = `${evt.data.turn}_${evt.data.step}`
         if (!finalizedSteps.has(key)) {
@@ -324,6 +330,11 @@ export const TrajectoryStream: React.FC = () => {
                   <i className="fa-solid fa-circle-user"></i>
                 </span>
                 <span className="text-blue-600 font-bold text-sm">User</span>
+                {item.isSteering && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-medium">
+                    插话纠偏
+                  </span>
+                )}
                 <span className="text-slate-300">·</span>
                 <span className="text-slate-900 font-normal text-sm whitespace-pre-wrap leading-relaxed">
                   {item.content}
