@@ -73,7 +73,14 @@ export interface SessionEventMap {
   'user/message': { content: ContentBlock[]; source?: string }
   'context/message': { content: ContentBlock[]; source?: string }
   'assistant/chunk': { turn: number; step: number; chunk: StreamChunk }
-  'assistant/message': { turn: number; step: number; content: ContentBlock[]; usage?: TokenUsage }
+  'assistant/attempt': { turn: number; step: number; error?: string; interrupted?: boolean }
+  'assistant/message': {
+    turn: number
+    step: number
+    content: ContentBlock[]
+    usage?: TokenUsage
+    interrupted?: boolean
+  }
 
   // 工具交互闭环事件
   'tool/call': { turn: number; step: number; callId: string; name: string; arguments: Record<string, unknown> }

@@ -66,6 +66,7 @@ export function createSearchTools(ctx: Context, config: SearchToolsConfig = {}):
     maxResults?: number
   }> = {
     name: 'find_by_name',
+    isConcurrencySafe: () => true,
     description: `Find files in the workspace matching a filename or glob pattern (e.g. "*.ts", "agent", "**/*.spec.ts").`,
     parameters: {
       type: 'object',
@@ -126,6 +127,7 @@ export function createSearchTools(ctx: Context, config: SearchToolsConfig = {}):
     maxMatches?: number
   }> = {
     name: 'grep_search',
+    isConcurrencySafe: () => true,
     description: `Search for text or regular expression patterns across files in the workspace.
 Returns matching files with line numbers and matched line snippets.`,
     parameters: {

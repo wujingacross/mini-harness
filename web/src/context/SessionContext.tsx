@@ -181,6 +181,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [])
 
   const eventSourceRef = useRef<EventSource | null>(null)
+  const lastSeqRef = useRef<number>(-1)
 
   const loadSessions = useCallback(async () => {
     try {
@@ -208,18 +209,24 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [])
 
-  const connectSSE = useCallback((sessionId: string) => {
+  const connectSSE = useCallback((sessionId: string, sinceSeq?: number) => {
     if (eventSourceRef.current) {
       eventSourceRef.current.close()
       eventSourceRef.current = null
     }
 
-    const es = new EventSource(`/api/sessions/${sessionId}/events`)
+    const query = typeof sinceSeq === 'number' && Number.isInteger(sinceSeq)
+      ? `?sinceSeq=${sinceSeq}`
+      : ''
+    const es = new EventSource(`/api/sessions/${sessionId}/events${query}`)
     eventSourceRef.current = es
 
     es.onmessage = (msg) => {
       try {
         const event = JSON.parse(msg.data)
+        if (typeof event.seq === 'number' && event.seq > lastSeqRef.current) {
+          lastSeqRef.current = event.seq
+        }
 
         // 处理服务端推送的 SessionProjection 增量变更帧（避免前端重复扫日志）
         if (event.type === 'session/projection' && Array.isArray(event.data?.changes)) {
@@ -275,7 +282,12 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
           return
         }
 
-        setEvents((prev) => [...prev, event])
+        setEvents((prev) => {
+          if (typeof event.seq === 'number' && prev.some((e) => e.seq === event.seq)) {
+            return prev
+          }
+          return [...prev, event]
+        })
 
         if (event.type === 'turn/start') {
           setIsRunning(true)
@@ -306,12 +318,21 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setProjectedTodos(null)
     setProjectedApprovalPolicy(null)
     setInboxState({ 'next-turn': [], 'next-step': [] })
+    lastSeqRef.current = -1
 
+    let nextSinceSeq = -1
     try {
       const res = await fetch(`/api/sessions/${sessionId}`)
       if (res.ok) {
         const data = await res.json()
-        setEvents(data.events || [])
+        const loadedEvents = Array.isArray(data.events) ? data.events : []
+        setEvents(loadedEvents)
+        for (const evt of loadedEvents) {
+          if (typeof evt?.seq === 'number' && evt.seq > nextSinceSeq) {
+            nextSinceSeq = evt.seq
+          }
+        }
+        lastSeqRef.current = nextSinceSeq
         if (data.plan) setProjectedPlanState(data.plan)
         if (Array.isArray(data.todos)) setProjectedTodos(data.todos)
         if (data.approvalPolicy) {
@@ -329,7 +350,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       console.error('Failed to fetch session events:', err)
     }
 
-    connectSSE(sessionId)
+    connectSSE(sessionId, nextSinceSeq)
   }, [connectSSE])
 
   const createSession = useCallback(async () => {

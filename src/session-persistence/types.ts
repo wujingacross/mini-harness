@@ -1,4 +1,5 @@
 import type { SessionEvent, SessionHeader } from '../types/session.js'
+import type { ProjectionCheckpoint } from '../session-projection/types.js'
 
 export interface StoredSession {
   header: SessionHeader
@@ -15,4 +16,7 @@ export abstract class SessionPersistenceService {
   abstract load(sessionId: string): Promise<StoredSession>
   abstract list(): Promise<SessionHeader[]>
   abstract delete(sessionId: string): Promise<boolean>
+
+  saveCheckpoint?(sessionId: string, checkpoint: ProjectionCheckpoint): Promise<void>
+  loadCheckpoint?(sessionId: string): Promise<ProjectionCheckpoint | undefined>
 }

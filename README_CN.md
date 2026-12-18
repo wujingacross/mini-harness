@@ -36,6 +36,8 @@ Mini Harness 将官方 Monorepo 中庞杂的 `@deepseek-ai/dsh-*` 多包体系�
 | `@deepseek-ai/dsh-user-questions` / `tool-ask-user` | [`src/interaction/`](src/interaction/) | `ctx.userQuestions` 人机问答、`ask_user_question` 工具与统一 `plan-review` 计划待审卡片 |
 | `@deepseek-ai/dsh-skill` / `skill-filesystem` / `tool-skill` | [`src/skill/`](src/skill/) | `.dsh/skills` / `.agents/skills` 优先级发现、`skill` 渐进加载、`modelInvocable` / `userInvocable` 双策略与 `/skill-name` 触发 |
 | `@deepseek-ai/dsh-subagent` / `tool-subagent` / `control` | [`src/subagent/`](src/subagent/) | 同进程 `spawn` / `fork` 协作树、非阻塞委派、`send_message` / `list_agents` / `wait_agent` / `interrupt_agent` |
+| `@deepseek-ai/dsh-tools` | [`src/tools/`](src/tools/) | 工具注册表、`isConcurrencySafe` 并发批调度与 `pre/post/result` 三段执行管线 |
+| `@deepseek-ai/dsh-fs` / `fs-local` / `fs-observation-policy` | [`src/fs/`](src/fs/) | 文件系统 `ctx.fs` 串行锁与 CAS 版本校验、会话级读取新鲜度防护 (`FS_NOT_OBSERVED` / `FS_STALE_VERSION`) |
 | `@deepseek-ai/dsh-tool-fs` / `tool-str-replace-editor` | [`src/tools/file.ts`](src/tools/file.ts) | `view_file` 切片查看、`replace_file_content` 精确局部替换、`write_to_file` |
 | `@deepseek-ai/dsh-tool-fs-search` | [`src/tools/search.ts`](src/tools/search.ts) | `find_by_name` Glob 文件查找、`grep_search` 正则代码检索 |
 | `@deepseek-ai/dsh-acp` | [`src/acp/`](src/acp/) | JSON-RPC 2.0 双工网关，连接 **Zed** 等现代 IDE 编辑器 |
@@ -216,6 +218,7 @@ pnpm run demo:web
 - [x] **Milestone 11 (v1.6.0)**: 动态技能系统与渐进式扩展加载（`.dsh/skills` / `.agents/skills` 优先级发现、`skill` 加载工具、`modelInvocable` / `userInvocable` 双策略、`/skill-name` 手势与 Web 技能菜单）
 - [x] **Milestone 12 (v1.7.0)**: 多智能体协同委派架构（同进程 `spawn` / `fork` 激活树、非阻塞 `subagent` / `subagent_fork`、`send_message` / `list_agents` / `wait_agent` / `interrupt_agent` 与 Web 会话树可视化）
 - [x] **Milestone 13 (v1.8.0)**: 会话增量状态投影 Capability Seam（`ctx.sessionProjections`、`messages` / `inbox` / `plan` / `todos` / `approvalPolicy` / `subagentCatalog` 增量折叠、`checkpoint/restore`、SSE `session/projection` 推送与 Web `QueueDock`）
+- [x] **Hardening Sprint (M13.5)**: 核心底座与细节对齐加固（`isConcurrencySafe` 工具并发批调度、`ctx.fs` + `fsObservationPolicy`、`agent/turn-stopping` / `request-error` / `assistant/attempt`、`SubagentCapacity`、持久化投影 Checkpoint 恢复与 SSE `?sinceSeq=` 增量追帧）
 
 ---
 
@@ -235,7 +238,8 @@ pnpm run demo:web
 * 📖 [Milestone 11 动态技能系统与渐进式扩展加载指南](docs/11-milestone11-skill-system-guide.md)
 * 📖 [Milestone 12 同进程多智能体树状协同实战指南](docs/12-milestone12-subagent-tree-guide.md)
 * 📖 [Milestone 13 会话增量状态投影 (SessionProjection) 实战指南](docs/13-milestone13-session-projection-guide.md)
-* 🧭 [Mini Harness 核心架构演进路线图 (Milestones 10 ~ 13+)](docs/architecture-roadmap.md)
+* 🔧 [Hardening Sprint (M13.5) 核心底座与细节对齐加固指南](docs/13.5-hardening-sprint-guide.md)
+* 🧭 [Mini Harness 核心架构演进路线图 (Architecture Roadmap)](docs/architecture-roadmap.md)
 
 ---
 

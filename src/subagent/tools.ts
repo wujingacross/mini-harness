@@ -91,6 +91,7 @@ export function createDelegationTool(
 export function createListAgentsTool(ctx: Context): ToolDefinition<Record<string, never>> {
   return {
     name: LIST_AGENTS_TOOL,
+    isConcurrencySafe: () => true,
     description:
       'List all agents in your collaboration tree (the root "lead" agent and all descendants, showing slash paths, running/inactive status, and descriptions).',
     parameters: {

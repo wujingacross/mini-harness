@@ -34,6 +34,8 @@ Mini Harness maps the multi-package complexity of official `@deepseek-ai/dsh-*` 
 | `@deepseek-ai/dsh-user-questions` / `tool-ask-user` | [`src/interaction/`](src/interaction/) | `ctx.userQuestions` seam, `ask_user_question` tool & unified `plan-review` intent cards |
 | `@deepseek-ai/dsh-skill` / `skill-filesystem` / `tool-skill` | [`src/skill/`](src/skill/) | Priority-based `SKILL.md` discovery, `skill` progressive loader, `modelInvocable` / `userInvocable` policy & `/skill-name` invocation |
 | `@deepseek-ai/dsh-subagent` / `tool-subagent` / `control` | [`src/subagent/`](src/subagent/) | In-process `spawn` / `fork` activation tree, non-blocking delegation, `send_message`, `list_agents`, `wait_agent` & `interrupt_agent` |
+| `@deepseek-ai/dsh-tools` | [`src/tools/`](src/tools/) | Tool registry, `isConcurrencySafe` batch scheduler & `pre/post/result` execution hooks |
+| `@deepseek-ai/dsh-fs` / `fs-local` / `fs-observation-policy` | [`src/fs/`](src/fs/) | `ctx.fs` per-target serialized locking, CAS version guards & `FS_NOT_OBSERVED` / `FS_STALE_VERSION` protection |
 | `@deepseek-ai/dsh-tool-fs` / `tool-str-replace-editor` | [`src/tools/file.ts`](src/tools/file.ts) | `view_file` line slicing, `replace_file_content` surgical editing, `write_to_file` |
 | `@deepseek-ai/dsh-tool-fs-search` | [`src/tools/search.ts`](src/tools/search.ts) | `find_by_name` glob search, `grep_search` regex code search |
 | `@deepseek-ai/dsh-acp` | [`src/acp/`](src/acp/) | JSON-RPC 2.0 stdio gateway connecting **Zed** & ACP editors |
@@ -208,6 +210,7 @@ pnpm run demo:web
 - [x] **Milestone 11 (v1.6.0)**: Dynamic Skill System & Progressive Loading (`.dsh/skills` / `.agents/skills` priority discovery, `skill` tool, `modelInvocable` / `userInvocable` policy, `/skill-name` gesture & Web skills menu)
 - [x] **Milestone 12 (v1.7.0)**: Subagent & Multi-Agent Task Delegation (In-process `spawn` / `fork` activation tree, non-blocking `subagent` / `subagent_fork`, `send_message` / `list_agents` / `wait_agent` / `interrupt_agent` & Web session tree)
 - [x] **Milestone 13 (v1.8.0)**: Incremental Session Projection Capability Seam (`ctx.sessionProjections`, incremental `messages` / `inbox` / `plan` / `todos` / `approvalPolicy` / `subagentCatalog`, checkpoints, SSE `session/projection` pushes & Web `QueueDock`)
+- [x] **Hardening Sprint (M13.5)**: Core Infrastructure Alignment & Hardening (`isConcurrencySafe` parallel tool batching, `ctx.fs` + `fsObservationPolicy`, `agent/turn-stopping` / `request-error` / `assistant/attempt`, `SubagentCapacity`, persistence projection checkpoints & SSE `?sinceSeq=` replay)
 
 ---
 
@@ -226,7 +229,8 @@ pnpm run demo:web
 * 📖 [Milestone 11 Dynamic Skill System & Progressive Loading Guide](docs/11-milestone11-skill-system-guide.md)
 * 📖 [Milestone 12 In-Process Subagent Tree & Control Guide](docs/12-milestone12-subagent-tree-guide.md)
 * 📖 [Milestone 13 Incremental Session Projection Seam Guide](docs/13-milestone13-session-projection-guide.md)
-* 🧭 [Architecture Evolution Roadmap (Milestones 10 ~ 13+)](docs/architecture-roadmap.md)
+* 🔧 [Hardening Sprint (M13.5) Core Infrastructure Alignment & Hardening Guide](docs/13.5-hardening-sprint-guide.md)
+* 🧭 [Architecture Evolution Roadmap (Architecture Roadmap)](docs/architecture-roadmap.md)
 
 ---
 

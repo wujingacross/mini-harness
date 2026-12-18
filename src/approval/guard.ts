@@ -72,49 +72,25 @@ function summarizeArgs(name: string, args: Record<string, unknown>): string {
 }
 
 /**
- * 在 tools/execute waterfall 中植入高危工具审批守卫（fail-closed）
+ * 在 tools/pre-execute waterfall 中植入高危工具审批守卫（fail-closed）
+ * 对标 @deepseek-ai/dsh-tools PreToolDecision { kind: 'ask' | 'allow' }
  */
 export function registerApprovalToolGuard(ctx: Context, config: ApprovalConfig = {}): () => void {
-  return ctx.on('tools/execute', async (exec, next) => {
-    if (!exec.session) {
-      return await next()
+  return ctx.on('tools/pre-execute', async (exec, next) => {
+    const decision = await next()
+    if (decision.kind !== 'allow' || !exec.session) {
+      return decision
     }
 
     const assessment = assessToolRisk(exec.name, exec.arguments, config)
     if (!assessment.highRisk) {
-      return await next()
-    }
-
-    const approval = ctx.get('approval')
-    if (!approval) {
-      return {
-        content: `Tool "${exec.name}" requires approval, but approval service is unavailable (fail-closed).`,
-        isError: true,
-      }
-    }
-
-    const outcome = await approval.request({
-      session: exec.session,
-      toolName: exec.name,
-      callId: exec.callId,
-      reason: assessment.reason,
-      argumentsSummary: assessment.argumentsSummary,
-      signal: exec.signal,
-    })
-
-    if (outcome === 'allowed-once') {
-      return await next()
-    }
-
-    const messageByOutcome: Record<Exclude<typeof outcome, 'allowed-once'>, string> = {
-      rejected: `Tool "${exec.name}" was rejected by user or session approval policy. Do not retry the same destructive action without explicit user instruction.`,
-      cancelled: `Approval request for tool "${exec.name}" was cancelled.`,
-      unavailable: `Tool "${exec.name}" requires user approval, but no approval channel is currently available (fail-closed).`,
+      return decision
     }
 
     return {
-      content: messageByOutcome[outcome],
-      isError: true,
+      kind: 'ask',
+      reason: assessment.reason || `Tool "${exec.name}" requires user approval.`,
+      argumentsSummary: assessment.argumentsSummary,
     }
   })
 }

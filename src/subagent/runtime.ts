@@ -17,6 +17,7 @@ import {
   type SubagentActivation,
   type SubagentActivationSpec,
   type SubagentCapabilities,
+  type SubagentCapacity,
   type SubagentConfig,
   type SubagentDescendantEntry,
   type SubagentInterruptAuthority,
@@ -203,7 +204,9 @@ export class SubagentRuntime extends Service {
 
   private readonly providers = new Map<string, SubagentProvider>()
   private readonly activations = new Map<string, SubagentActivation>()
+  private readonly rootPools = new Map<string, Set<string>>()
   private readonly defaultMaxDepth: number
+  private readonly defaultMaxActive: number
   private readonly defaultAgentOptions?: AgentOptions
   private catalogHandle?: ProjectionHandle<readonly CatalogRow[]>
   private messageCounter = 0
@@ -211,6 +214,7 @@ export class SubagentRuntime extends Service {
   constructor(ctx: Context, config: SubagentConfig = {}) {
     super(ctx, 'subagents')
     this.defaultMaxDepth = config.maxDepth ?? 2
+    this.defaultMaxActive = config.maxActiveSubagents ?? 16
     this.defaultAgentOptions = config.defaultAgentOptions
 
     const bind = (registry: SessionProjectionRegistry) => {
@@ -244,6 +248,26 @@ export class SubagentRuntime extends Service {
 
   resolveMaxDepth(configured?: number): number {
     return configured ?? this.defaultMaxDepth
+  }
+
+  private rootPool(rootSessionId: string): Set<string> {
+    let pool = this.rootPools.get(rootSessionId)
+    if (!pool) {
+      pool = new Set<string>()
+      this.rootPools.set(rootSessionId, pool)
+    }
+    return pool
+  }
+
+  /**
+   * 观测指定 Agent 所属协作树的并发子智能体容量（对标 @deepseek-ai/dsh-subagent `capacityOf`）
+   */
+  capacityOf(caller: Agent): SubagentCapacity {
+    const rootId = this.rootSessionIdOf(caller.session)
+    return {
+      running: this.rootPools.get(rootId)?.size ?? 0,
+      limit: this.defaultMaxActive,
+    }
   }
 
   depthOf(session: Session): number {
@@ -440,14 +464,29 @@ export class SubagentRuntime extends Service {
 
     const shortName = this.allocateChildName(parent.session, spec.name)
     const rootSessionId = this.rootSessionIdOf(parent.session)
-    const childId = `sub_${Date.now()}_${shortName}_${++this.messageCounter}`
+    const pool = this.rootPool(rootSessionId)
+    if (pool.size >= this.defaultMaxActive) {
+      throw new SubagentError(
+        `Subagent active capacity exceeded (running ${pool.size} >= limit ${this.defaultMaxActive})`,
+        'CAPACITY_EXCEEDED',
+      )
+    }
 
-    const createSpec = await provider.prepareContinuable({
-      cwd: parent.session.header.cwd,
-      sessionId: childId,
-      parent,
-      signal: spec.signal,
-    })
+    const childId = `sub_${Date.now()}_${shortName}_${++this.messageCounter}`
+    pool.add(childId)
+
+    let createSpec: ContinuableCreateSpec
+    try {
+      createSpec = await provider.prepareContinuable({
+        cwd: parent.session.header.cwd,
+        sessionId: childId,
+        parent,
+        signal: spec.signal,
+      })
+    } catch (err) {
+      pool.delete(childId)
+      throw err
+    }
 
     const baselineSeq = createSpec.seed ? createSpec.seed.length : 0
     const childSession = this.ctx.sessions.create(childId, createSpec.seed ? [...createSpec.seed] : undefined, {
@@ -551,6 +590,7 @@ export class SubagentRuntime extends Service {
 
         return result
       } finally {
+        pool.delete(childId)
         spec.signal?.removeEventListener('abort', onParentSignalAbort)
       }
     })()

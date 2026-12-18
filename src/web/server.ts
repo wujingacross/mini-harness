@@ -215,17 +215,19 @@ export class WebServer extends Service {
   }
 
   private getOrCreateAgent(sessionId: string, model?: string): Agent {
-    let agent = this.activeAgents.get(sessionId)
+    let agent =
+      this.activeAgents.get(sessionId) ??
+      this.ctx.agents.list().find((a) => a.session.id === sessionId)
     const effectiveModel = model || this.defaultModel
     if (!agent) {
       agent = this.ctx.agentLoop.createAgent(sessionId, {
         model: effectiveModel,
         systemPrompt: this.defaultSystemPrompt,
       })
-      this.activeAgents.set(sessionId, agent)
     } else if (model && (agent as any).options) {
       ;(agent as any).options.model = model
     }
+    this.activeAgents.set(sessionId, agent)
     return agent
   }
 
@@ -500,10 +502,14 @@ export class WebServer extends Service {
       return
     }
 
-    // GET /api/sessions/:id/events - SSE Stream
+    // GET /api/sessions/:id/events - SSE Stream (支持 ?sinceSeq= 断线增量追帧)
     const eventsMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/events$/)
     if (eventsMatch && method === 'GET') {
       const sessionId = eventsMatch[1]!
+      const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
+      const sinceParam = reqUrl.searchParams.get('sinceSeq')
+      const sinceSeq = sinceParam !== null ? Number(sinceParam) : undefined
+
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',
@@ -511,13 +517,34 @@ export class WebServer extends Service {
       })
       res.write(': connected\n\n')
 
+      const projectionRegistry = this.ctx.get('sessionProjections') as SessionProjectionRegistry | undefined
+
+      if (sinceSeq !== undefined && Number.isInteger(sinceSeq)) {
+        const ses = this.ctx.sessions.get(sessionId)
+        if (ses) {
+          for (const evt of ses.events) {
+            if (evt.seq > sinceSeq) {
+              res.write(`data: ${JSON.stringify(evt)}\n\n`)
+            }
+          }
+          if (projectionRegistry) {
+            const snap = projectionRegistry.snapshot(ses)
+            const changes = Object.entries(snap.values).map(([key, val]) => ({ key, val }))
+            if (changes.length > 0) {
+              res.write(
+                `data: ${JSON.stringify({ type: 'session/projection', seq: snap.asOfSeq, data: { asOfSeq: snap.asOfSeq, changes } })}\n\n`,
+              )
+            }
+          }
+        }
+      }
+
       const dispose = this.ctx.on('session/event', (ses, event) => {
         if (ses.id === sessionId) {
           res.write(`data: ${JSON.stringify(event)}\n\n`)
         }
       })
 
-      const projectionRegistry = this.ctx.get('sessionProjections') as SessionProjectionRegistry | undefined
       const disposeProjection = projectionRegistry?.onEventChanged((ses, changes, seq) => {
         if (ses.id === sessionId) {
           res.write(

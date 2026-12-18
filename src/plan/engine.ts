@@ -93,18 +93,18 @@ export class PlanModeController extends Service {
       this.commitPending(agent.session)
     })
 
-    // 在 Plan 模式下物理拦截所有修改文件的工具调用（Hard Policy Guard）
+    // 在 Plan 模式下在 tools/pre-execute 阶段硬拦截所有修改文件的工具调用
     const writeTools = new Set(['write_to_file', 'replace_file_content', 'multi_replace_file_content'])
-    this.ctx.on('tools/execute', async (exec, next) => {
-      if (exec.session && this.isActive(exec.session)) {
-        if (writeTools.has(exec.name)) {
-          return {
-            content: `Tool "${exec.name}" is forbidden in PLAN MODE. You are in read-only planning mode. Do NOT edit files or modify code until your plan is submitted and approved via exit_plan_mode.`,
-            isError: true,
-          }
+    this.ctx.on('tools/pre-execute', async (exec, next) => {
+      const decision = await next()
+      if (decision.kind !== 'allow') return decision
+      if (exec.session && this.isActive(exec.session) && writeTools.has(exec.name)) {
+        return {
+          kind: 'deny',
+          reason: `Tool "${exec.name}" is forbidden in PLAN MODE. You are in read-only planning mode. Do NOT edit files or modify code until your plan is submitted and approved via exit_plan_mode.`,
         }
       }
-      return await next()
+      return decision
     })
   }
 

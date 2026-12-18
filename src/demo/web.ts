@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { Context } from 'cordis'
 import SessionStore from '../session/index.js'
 import SessionProjectionRegistry from '../session-projection/index.js'
+import LocalFileSystem, { fsObservationPolicy } from '../fs/index.js'
 import SystemPrompt from '../system-prompt/index.js'
 import ToolRegistry from '../tools/index.js'
 import LlmService from '../llm/index.js'
@@ -61,6 +62,8 @@ async function main() {
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRegistry)
+  await ctx.plugin(LocalFileSystem, { cwd: process.cwd() })
+  ctx.plugin(fsObservationPolicy)
   await ctx.plugin(LlmService)
   await ctx.plugin(BashService, { defaultCwd: process.cwd() })
   await ctx.plugin(JsonlSessionPersistence, { storageDir })

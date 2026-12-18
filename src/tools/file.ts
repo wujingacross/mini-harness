@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs'
-import { dirname, isAbsolute, join, relative } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import type { Context } from 'cordis'
+import { FsError, type FileSystem } from '../fs/index.js'
 import type { ToolDefinition } from './index.js'
 
 export interface FileToolsConfig {
@@ -63,6 +64,7 @@ export function createFileTools(ctx: Context, config: FileToolsConfig = {}): Too
     endLine?: number
   }> = {
     name: 'view_file',
+    isConcurrencySafe: () => true,
     description: `View the contents of a file from the workspace with line numbers.
 Supports line slicing via startLine and endLine (1-indexed, inclusive).`,
     parameters: {
@@ -83,13 +85,35 @@ Supports line slicing via startLine and endLine (1-indexed, inclusive).`,
       },
       required: ['path'],
     },
-    async execute(args) {
-      const fullPath = resolvePath(args.path, defaultWorkspace)
+    async execute(args, exec) {
+      const cwd = exec?.session?.header?.cwd || defaultWorkspace
+      const fsService = ctx.get('fs') as FileSystem | undefined
       let raw: string
-      try {
-        raw = await fs.readFile(fullPath, 'utf-8')
-      } catch (err: any) {
-        return `[Error] Failed to read file "${args.path}": ${err.message || String(err)}`
+
+      if (fsService) {
+        const target = await fsService.resolve(args.path, cwd)
+        const info = await fsService.stat(target, exec?.signal)
+        if (!info) {
+          ctx.emit('fs/observed', target, { kind: 'absent' }, exec)
+          return `[Error] Failed to read file "${args.path}": File does not exist`
+        }
+        if (info.type !== 'file') {
+          return `[Error] Failed to read file "${args.path}": Target is not a regular file`
+        }
+        try {
+          const read = await fsService.readText(target, exec?.signal)
+          raw = read.text
+          ctx.emit('fs/observed', target, { kind: 'present', version: read.info.version }, exec)
+        } catch (err: any) {
+          return `[Error] Failed to read file "${args.path}": ${err.message || String(err)}`
+        }
+      } else {
+        const fullPath = resolvePath(args.path, cwd)
+        try {
+          raw = await fs.readFile(fullPath, 'utf-8')
+        } catch (err: any) {
+          return `[Error] Failed to read file "${args.path}": ${err.message || String(err)}`
+        }
       }
 
       const allLines = raw.split('\n')
@@ -148,10 +172,27 @@ Parent directories are created automatically if they do not exist.`,
       },
       required: ['path', 'content'],
     },
-    async execute(args) {
-      const fullPath = resolvePath(args.path, defaultWorkspace)
+    async execute(args, exec) {
+      const cwd = exec?.session?.header?.cwd || defaultWorkspace
       const overwrite = args.overwrite !== false
+      const fsService = ctx.get('fs') as FileSystem | undefined
 
+      if (fsService) {
+        const target = await fsService.resolve(args.path, cwd)
+        if (!overwrite) {
+          const existing = await fsService.stat(target, exec?.signal)
+          if (existing) {
+            return `[Error] File "${args.path}" already exists and overwrite is set to false.`
+          }
+        }
+        const intent = await ctx.waterfall('fs/write-intent', target, exec, () => undefined)
+        const outcome = await fsService.writeText(target, args.content, intent, exec?.signal)
+        ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version }, exec)
+        const lineCount = args.content.split('\n').length
+        return `[Success] Wrote ${outcome.bytesWritten} bytes (${lineCount} lines) to ${args.path}`
+      }
+
+      const fullPath = resolvePath(args.path, cwd)
       if (!overwrite) {
         try {
           await fs.access(fullPath)
@@ -206,8 +247,36 @@ The targetContent must uniquely match exactly one location in the file (unless a
       },
       required: ['path', 'targetContent', 'replacementContent'],
     },
-    async execute(args) {
-      const fullPath = resolvePath(args.path, defaultWorkspace)
+    async execute(args, exec) {
+      const cwd = exec?.session?.header?.cwd || defaultWorkspace
+      const fsService = ctx.get('fs') as FileSystem | undefined
+
+      if (fsService) {
+        const target = await fsService.resolve(args.path, cwd)
+        try {
+          const expected = await ctx.waterfall('fs/edit-intent', target, exec, () => undefined)
+          const outcome = await fsService.editText(
+            target,
+            {
+              oldString: args.targetContent,
+              newString: args.replacementContent,
+              replaceAll: args.allowMultiple,
+            },
+            expected,
+            exec?.signal,
+          )
+          ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version }, exec)
+          const diff = generateDiffPreview(outcome.before, outcome.after)
+          return `[Success] Successfully replaced ${outcome.occurrences} occurrence(s) in "${args.path}".\n\n--- Diff Preview ---\n${diff}`
+        } catch (err: any) {
+          if (err instanceof FsError && (err.code === 'FS_NOT_OBSERVED' || err.code === 'FS_STALE_VERSION')) {
+            throw err
+          }
+          return `[Error] ${err?.message || String(err)}`
+        }
+      }
+
+      const fullPath = resolvePath(args.path, cwd)
       let original: string
       try {
         original = await fs.readFile(fullPath, 'utf-8')

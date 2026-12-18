@@ -14,7 +14,10 @@ export interface AgentOptions {
   model?: string
   systemPrompt?: string
   maxSteps?: number
+  maxParallelToolCalls?: number
 }
+
+export type RequestErrorAction = { kind: 'retry' } | undefined
 
 export interface CancelOptions {
   /** 保留持久化 inbox 中尚未开始处理的排队输入，供后续恢复或下一轮继续 */
@@ -67,6 +70,12 @@ declare module 'cordis' {
     'agent/step-start'(agent: Agent, turn: number, step: number): void
     'agent/pre-step'(agent: Agent, turn: number, step: number, signal?: AbortSignal): Promise<void> | void
     'agent/step-end'(agent: Agent, turn: number, step: number): void
+    'agent/turn-stopping'(agent: Agent, turn: number, signal?: AbortSignal): Promise<void> | void
+    'agent/request-error'(
+      agent: Agent,
+      info: { turn: number; step: number; error: unknown; signal?: AbortSignal },
+      next: () => Promise<RequestErrorAction>,
+    ): Promise<RequestErrorAction>
     'agent/chunk'(agent: Agent, chunk: StreamChunk): void
     'agent/tool-call'(agent: Agent, call: { id: string; name: string; arguments: Record<string, unknown> }): void
     'agent/tool-result'(agent: Agent, result: { callId: string; content: string; isError?: boolean }): void

@@ -184,6 +184,13 @@ export const EventReplayView: React.FC = () => {
         </span>
       )
     }
+    if (evt.type === 'assistant/attempt') {
+      return (
+        <span className="font-mono text-xs text-rose-600">
+          Step {data.step} 模型尝试{data.interrupted ? '中断 (interrupted)' : `异常 (${String(data.error || '').slice(0, 40)})`}
+        </span>
+      )
+    }
     if (evt.type === 'agent/inbox/spliced') {
       const insertedLen = Array.isArray(data.inserted) ? data.inserted.length : 0
       const removedLen = data.removedCount ?? 0

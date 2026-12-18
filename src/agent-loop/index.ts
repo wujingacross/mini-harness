@@ -1,5 +1,11 @@
 import { Context, Service } from 'cordis'
-import type { Agent, AgentOptions, AgentStatus, CancelOptions } from '../agent/index.js'
+import type {
+  Agent,
+  AgentOptions,
+  AgentStatus,
+  CancelOptions,
+  RequestErrorAction,
+} from '../agent/index.js'
 import type {
   InboxMessage,
   InboxMessageSource,
@@ -463,12 +469,25 @@ export class ReactLoopAgent implements Agent {
         }
       } catch (err: any) {
         if (signal.aborted) {
+          const partial = assembler.blocks()
+          if (partial.length > 0) {
+            this.session.append('assistant/message', {
+              turn,
+              step,
+              content: partial,
+              usage: assembler.usage,
+              interrupted: true,
+            })
+          } else {
+            this.session.append('assistant/attempt', { turn, step, interrupted: true })
+          }
           this.session.append('step/end', { turn, step })
           this.ctx.emit('agent/step-end', this, turn, step)
           endReason = { kind: 'aborted', reason: signal.reason }
           break
         }
         const msg = String(err?.message || err)
+        this.session.append('assistant/attempt', { turn, step, error: msg })
         if (
           (msg.includes('context_length_exceeded') ||
             msg.includes('maximum context length') ||
@@ -485,6 +504,19 @@ export class ReactLoopAgent implements Agent {
             target = 'next-step'
             continue
           }
+        }
+        const recovery = await this.ctx.waterfall(
+          'agent/request-error',
+          this,
+          { turn, step, error: err, signal },
+          () => Promise.resolve<RequestErrorAction>(undefined),
+        )
+        if (recovery?.kind === 'retry' && !signal.aborted) {
+          this.session.append('step/end', { turn, step })
+          this.ctx.emit('agent/step-end', this, turn, step)
+          step--
+          target = 'next-step'
+          continue
         }
         this.session.append('step/end', { turn, step })
         this.ctx.emit('agent/step-end', this, turn, step)
@@ -507,6 +539,9 @@ export class ReactLoopAgent implements Agent {
       if (toolCalls.length === 0) {
         this.session.append('step/end', { turn, step })
         this.ctx.emit('agent/step-end', this, turn, step)
+        if (this.inbox.nextStep.length === 0 && !signal.aborted) {
+          await this.ctx.serial('agent/turn-stopping', this, turn, signal)
+        }
         if (this.inbox.nextStep.length > 0 && !signal.aborted) {
           target = 'next-step'
           continue
@@ -515,50 +550,32 @@ export class ReactLoopAgent implements Agent {
         break
       }
 
-      // 执行工具调用（保持当前 step 开启；工具执行期到达的外部输入留在持久化 next-step 队列，待下一步边界领取）
-      for (const call of toolCalls) {
-        if (signal.aborted) {
-          break
-        }
-
-        this.session.append('tool/call', {
-          turn,
-          step,
-          callId: call.id,
-          name: call.name,
-          arguments: call.arguments,
-        })
-        this.ctx.emit('agent/tool-call', this, {
-          id: call.id,
-          name: call.name,
-          arguments: call.arguments,
-        })
-
-        const res = await this.ctx.tools.execute({
-          callId: call.id,
-          name: call.name,
-          arguments: call.arguments,
-          session: this.session,
-          agent: this,
-          signal,
-        })
-
-        this.session.append('tool/result', {
-          turn,
-          step,
-          callId: call.id,
-          content: res.content,
-          isError: res.isError,
-        })
-        this.ctx.emit('agent/tool-result', this, {
-          callId: call.id,
-          content: res.content,
-          isError: res.isError,
-        })
+      // 通过 ToolRegistry.executeBatch 执行有序/并行混合批次调度，并在完成后把 additionalContexts 注入 next-step
+      const batchResult = await this.ctx.tools.executeBatch({
+        calls: toolCalls.map((c) => ({ id: c.id, name: c.name, arguments: c.arguments })),
+        session: this.session,
+        agent: this,
+        signal,
+        maxParallelToolCalls: this.options.maxParallelToolCalls,
+        log: { turn, step },
+      })
+      for (const extra of batchResult.additionalContexts) {
+        this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [extra])
       }
 
       this.session.append('step/end', { turn, step })
       this.ctx.emit('agent/step-end', this, turn, step)
+
+      if (batchResult.concluded && !signal.aborted) {
+        if (this.inbox.nextStep.length === 0) {
+          await this.ctx.serial('agent/turn-stopping', this, turn, signal)
+        }
+        if (this.inbox.nextStep.length === 0) {
+          endReason = { kind: 'completed' }
+          break
+        }
+      }
+
       target = 'next-step'
     }
 
@@ -643,6 +660,20 @@ export class AgentLoop extends Service {
 
     const { header, events } = await persistence.load(sessionId)
     const session = this.ctx.sessions.create(header.id, events, header)
+
+    const projections = this.ctx.get('sessionProjections') as SessionProjectionRegistry | undefined
+    if (projections && typeof persistence.loadCheckpoint === 'function') {
+      const checkpoint = await persistence.loadCheckpoint(sessionId)
+      if (checkpoint) {
+        try {
+          const floor = projections.restoreFloor(checkpoint) ?? 0
+          projections.hydrate(session, checkpoint, events.slice(floor), floor)
+        } catch {
+          // stale/incompatible checkpoint falls back cleanly to full fold
+        }
+      }
+    }
+
     const targetAgentId = agentId || `resumed-${sessionId}`
     const agent = new ReactLoopAgent(
       this.ctx,

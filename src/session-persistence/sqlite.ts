@@ -5,6 +5,7 @@ import type { Context } from 'cordis'
 import { SessionPersistence } from './base.js'
 import type { StoredSession } from './types.js'
 import type { SessionEvent, SessionHeader } from '../types/session.js'
+import type { ProjectionCheckpoint } from '../session-projection/types.js'
 import { interruptedTurnClosers } from '../session/repair.js'
 
 export interface SqlitePersistenceConfig {
@@ -62,6 +63,12 @@ export class SqliteSessionPersistence extends SessionPersistence {
       );
 
       CREATE INDEX IF NOT EXISTS idx_events_session ON session_events(session_id, seq);
+
+      CREATE TABLE IF NOT EXISTS projection_checkpoints (
+        session_id TEXT PRIMARY KEY,
+        checkpoint TEXT NOT NULL,
+        FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+      );
     `)
   }
 
@@ -174,6 +181,30 @@ export class SqliteSessionPersistence extends SessionPersistence {
       cwd: r.cwd ?? undefined,
       parentSession: r.parent_session ?? undefined,
     }))
+  }
+
+  async saveCheckpoint(sessionId: string, checkpoint: ProjectionCheckpoint): Promise<void> {
+    const header = this.sessionHeaders.get(sessionId) || {
+      id: sessionId,
+      version: 1,
+      createdAt: Date.now(),
+    }
+    await this.create(header)
+    this.db
+      .prepare('INSERT OR REPLACE INTO projection_checkpoints (session_id, checkpoint) VALUES (?, ?)')
+      .run(sessionId, JSON.stringify(checkpoint))
+  }
+
+  async loadCheckpoint(sessionId: string): Promise<ProjectionCheckpoint | undefined> {
+    const row = this.db
+      .prepare('SELECT checkpoint FROM projection_checkpoints WHERE session_id = ?')
+      .get(sessionId) as { checkpoint: string } | undefined
+    if (!row) return undefined
+    try {
+      return JSON.parse(row.checkpoint) as ProjectionCheckpoint
+    } catch {
+      return undefined
+    }
   }
 
   async delete(sessionId: string): Promise<boolean> {

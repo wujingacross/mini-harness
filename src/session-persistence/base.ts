@@ -1,5 +1,6 @@
 import { Context, Service } from 'cordis'
 import type { Session, SessionEvent, SessionHeader } from '../session/index.js'
+import type { ProjectionCheckpoint, SessionProjectionRegistry } from '../session-projection/index.js'
 import { SessionPersistenceService, type StoredSession } from './types.js'
 
 declare module 'cordis' {
@@ -32,9 +33,13 @@ export abstract class SessionPersistence extends Service implements SessionPersi
       buf.push(event)
     })
 
-    // 3. 监听会话 Flush Checkpoint：将缓冲池增量落盘 (Drain Buffer)
+    // 3. 监听会话 Flush Checkpoint：将缓冲池增量落盘并同步刷新增量投影检查点
     this.ctx.on('session/flush', async (session: Session) => {
       await this.flush(session.id)
+      const projections = this.ctx.get('sessionProjections') as SessionProjectionRegistry | undefined
+      if (projections && typeof this.saveCheckpoint === 'function') {
+        await this.saveCheckpoint(session.id, projections.checkpoint(session))
+      }
     })
   }
 
@@ -60,4 +65,6 @@ export abstract class SessionPersistence extends Service implements SessionPersi
   abstract load(sessionId: string): Promise<StoredSession>
   abstract list(): Promise<SessionHeader[]>
   abstract delete(sessionId: string): Promise<boolean>
+  saveCheckpoint?(sessionId: string, checkpoint: ProjectionCheckpoint): Promise<void>
+  loadCheckpoint?(sessionId: string): Promise<ProjectionCheckpoint | undefined>
 }

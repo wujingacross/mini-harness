@@ -9,10 +9,16 @@ export type SubagentErrorCode =
   | 'INVALID_NAME'
   | 'DUPLICATE_NAME'
   | 'DEPTH_LIMIT_EXCEEDED'
+  | 'CAPACITY_EXCEEDED'
   | 'PROVIDER_NOT_FOUND'
   | 'AGENT_NAME_NOT_FOUND'
   | 'UNAUTHORIZED'
   | 'NOT_RESUMABLE'
+
+export interface SubagentCapacity {
+  readonly running: number
+  readonly limit: number
+}
 
 export class SubagentError extends Error {
   readonly code: SubagentErrorCode
@@ -113,6 +119,8 @@ export type SubagentInterruptAuthority =
 export interface SubagentConfig {
   /** 允许的最大委派嵌套深度（根 Agent 深度为 0，默认 2） */
   maxDepth?: number
+  /** 同一棵 Subagent 协作树内允许同时活跃的最多子智能体数（默认 16） */
+  maxActiveSubagents?: number
   /** 默认子 Agent options */
   defaultAgentOptions?: AgentOptions
   /** 是否注册内置同进程 spawn / fork provider（默认 true） */

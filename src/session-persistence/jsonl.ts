@@ -4,6 +4,7 @@ import type { Context } from 'cordis'
 import { SessionPersistence } from './base.js'
 import type { StoredSession } from './types.js'
 import type { SessionEvent, SessionHeader } from '../types/session.js'
+import type { ProjectionCheckpoint } from '../session-projection/types.js'
 import { interruptedTurnClosers } from '../session/repair.js'
 
 export interface JsonlPersistenceConfig {
@@ -27,6 +28,10 @@ export class JsonlSessionPersistence extends SessionPersistence {
 
   private getFilePath(sessionId: string): string {
     return join(this.storageDir, `${sessionId}.jsonl`)
+  }
+
+  private getCheckpointPath(sessionId: string): string {
+    return join(this.storageDir, `${sessionId}.proj.json`)
   }
 
   private async ensureStorageDir(): Promise<void> {
@@ -148,6 +153,20 @@ export class JsonlSessionPersistence extends SessionPersistence {
     return results.sort((a, b) => b.createdAt - a.createdAt)
   }
 
+  async saveCheckpoint(sessionId: string, checkpoint: ProjectionCheckpoint): Promise<void> {
+    await this.ensureStorageDir()
+    await fs.writeFile(this.getCheckpointPath(sessionId), JSON.stringify(checkpoint), 'utf-8')
+  }
+
+  async loadCheckpoint(sessionId: string): Promise<ProjectionCheckpoint | undefined> {
+    try {
+      const raw = await fs.readFile(this.getCheckpointPath(sessionId), 'utf-8')
+      return JSON.parse(raw) as ProjectionCheckpoint
+    } catch {
+      return undefined
+    }
+  }
+
   async delete(sessionId: string): Promise<boolean> {
     this.writeBuffers.delete(sessionId)
     this.sessionHeaders.delete(sessionId)
@@ -155,6 +174,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     const filePath = this.getFilePath(sessionId)
     try {
       await fs.unlink(filePath)
+      await fs.unlink(this.getCheckpointPath(sessionId)).catch(() => {})
       return true
     } catch {
       return false
